@@ -1,10 +1,11 @@
-# E-MU Tracker Pre and 0404 USB drivers for Apple Silicon macOS
+# E-MU Tracker Pre, 0204 and 0404 USB drivers for Apple Silicon macOS
 
-[![version](https://img.shields.io/badge/version-0.2.0-blue)](VERSION)
+[![version](https://img.shields.io/badge/version-0.3.0-blue)](VERSION)
 
-A native **Apple Silicon macOS driver** for **E-MU Tracker Pre** and
-**E-MU 0404 USB** audio interfaces. This independent, open-source project brings
-these USB audio interfaces back to modern Macs using a Core Audio HAL plug-in.
+A native **Apple Silicon macOS driver** for **E-MU Tracker Pre**,
+**E-MU 0204 USB** and **E-MU 0404 USB** audio interfaces. This independent,
+open-source project brings these USB audio interfaces back to modern Macs using
+a Core Audio HAL plug-in.
 The 0404 USB's DIN MIDI input and output also work through CoreMIDI.
 
 Playback and recording, software output volume and mute, and multiple connected
@@ -22,7 +23,7 @@ SIP or lower your Mac's security settings.
 | E-MU Tracker Pre USB | Stereo playback and recording, verified on hardware | No exposed MIDI interface or DIN ports |
 | E-MU 0404 USB | Stereo playback and recording, verified on hardware | DIN input and output |
 | E-MU 0202 USB | Community-tested | No MIDI ports |
-| E-MU 0204 USB | Untested | No MIDI ports |
+| E-MU 0204 USB | 2 inputs; 4 outputs through 96 kHz, 2 at 176.4/192 kHz. Stereo verified at 48 kHz; four-output hardware qualification pending. [Results and limits](docs/issue-investigations/0204-VERIFICATION.md) | No exposed MIDI interface or DIN ports |
 
 The driver targets Apple Silicon (ARM64) Macs, including the M1, M2, M3 and M4
 families. This is an architecture target, not a claim that every Mac model or
@@ -62,12 +63,33 @@ the audio and MIDI daemons. **All audio on the machine stops for a second or
 two** — quit anything playing first.
 
 Then open **System Settings → Sound** and choose the device — it appears under
-its own name, **E-MU Tracker Pre** or **E-MU 0404 USB** — for output, input, or
-both.
+its own name, **E-MU Tracker Pre**, **E-MU 0204 USB** or **E-MU 0404 USB** — for
+output, input, or both.
 
 That installs the default one-part audio driver. It survives reboots.
 
 For driver development, use the [two-part development build](docs/SPLIT-DRIVER.md). It lets you rebuild and reload the USB engine as your own user while Core Audio keeps running.
+
+### E-MU 0204 outputs and headphones
+
+The 0204 publishes two input channels at every rate. At 44.1, 48, 88.2 and
+96 kHz it publishes four output channels: main outputs 1/2 and an independent
+headphone pair 3/4. At 176.4 and 192 kHz it publishes two output channels,
+and headphones use the main pair.
+
+Headphones default to the main pair. To select the independent pair, stop
+playback and recording on the 0204, then run:
+
+```bash
+EMU_DEVICE=3F19 build/bin/hal-check headphones aux
+EMU_DEVICE=3F19 build/bin/hal-check headphones main   # return to main outputs 1/2
+```
+
+The choice takes effect at the next stream start. For `aux`, route the
+application's audio to outputs 3/4 and use a rate up to 96 kHz. Switching to
+176.4/192 kHz temporarily uses Main; returning to a lower rate restores the
+saved Aux choice. The four-output mode and physical Main/Aux switching still
+need hardware qualification; see [0204 status](#status).
 
 ### Removing it
 
@@ -233,6 +255,7 @@ the product ID is usually enough:
 ```bash
 EMU_DEVICE=3F04 build/bin/hal-check           # the 0404
 EMU_DEVICE=3F0A build/bin/hal-check           # the Tracker Pre
+EMU_DEVICE=3F19 build/bin/hal-check           # the 0204
 EMU_DEVICE=3F04 build/bin/hal-loopback -i M4 -r 192000 -N 3 glitches
 ```
 
@@ -280,12 +303,23 @@ More in **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 
 ## Status
 
-Working: playback, capture, all six sample rates, master volume and mute,
+Verified on Tracker Pre and 0404 USB: playback, capture, all six sample rates,
+master volume and mute,
 correct channel mapping, clock tracking anchored to the device, latency
 reported from a loopback measurement, and MIDI in and out on the 0404 USB —
 verified byte-for-byte in both directions against a separate USB-MIDI interface
 over a DIN cable, covering note on/off, control and program change, pitch bend
 and SysEx.
+
+The 0204 USB has been verified in stereo at 48 kHz through the earlier
+two-part driver (ABI 2). Playback was confirmed by listening, recording
+delivered non-silent input, and all 40 startup checks plus fault recovery and
+reopening passed. Clock control passed at all six rates. The current code
+adds four outputs through 96 kHz and Main/Aux headphone selection (ABI 3).
+It has passed software tests; installation and hardware qualification of
+this version remain pending. See the
+[0204 verification report](docs/issue-investigations/0204-VERIFICATION.md) for
+the recorded checks and remaining limits.
 
 Several devices at once: two interfaces publish separately and stream together
 at 192 kHz, each with exact frame accounting. Unplugging one mid-stream leaves
@@ -315,11 +349,13 @@ Not done:
   0404's S/PDIF — are not exposed. The Tracker Pre advertises only one extension
   unit, so some may not be reachable; the 0404 has three more that nothing reads
   yet.
-- Stereo only. The 0404 also offers four-channel modes, which are ignored.
+- Four-channel modes on the 0404 are not exposed; it remains stereo.
 - MIDI on more than one device at a time. The driver picks the first unit
     that has a MIDI interface; a second MIDI-capable unit is not published.
 - More than four devices at once. A fifth is ignored silently.
-- The 0204 USB is untested and is absent from the driver's device list.
+- The 0204's analog loopback, channel mapping and measured analog quality
+  remain unqualified. Listening and recording quality at other rates,
+  unplug/replug and sleep/wake still need hardware checks.
 
 ---
 
@@ -334,7 +370,7 @@ The project landing page is maintained in [`site/`](site/). See
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the driver is put together |
 | [Two-part development guide](docs/SPLIT-DRIVER.md) | First install, engine-only reloads, per-device tests and rollback |
 | [Split-driver verification](docs/issue-investigations/SPLIT-DRIVER-VERIFICATION.md) | Hardware results, latency measurements, known limits and raw logs |
-| [docs/ADDING-A-DEVICE.md](docs/ADDING-A-DEVICE.md) | Bringing up an 0202 or another sibling |
+| [docs/ADDING-A-DEVICE.md](docs/ADDING-A-DEVICE.md) | Device discovery, descriptor fixtures and hardware qualification |
 | [docs/DESIGN-GUIDELINES.md](docs/DESIGN-GUIDELINES.md) | The architectural reference the project was built against |
 | [docs/provenance.md](docs/provenance.md) | Reference material in `resources/`, and its licensing |
 | [driverkit/](driverkit/) | An unfinished DriverKit version, and why it is parked |
@@ -351,7 +387,8 @@ test tools.
 
 After installing a changed driver, `EMU_DEVICE=3F04 make test-integration` runs
 silent start/stop and injected startup-retry checks on an idle 0404. Use `3F0A`
-for Tracker Pre, or a unique UID/serial substring when several units match.
+for Tracker Pre, `3F19` for 0204 USB, or a unique UID/serial substring when
+several units match.
 Stop other playback and recording first. These tests do not replace listening,
 recovery, or analog loopback checks.
 
@@ -365,8 +402,8 @@ with your interface model, Mac model, macOS version, installed driver version
 (from `build/bin/hal-check`), and steps to reproduce the problem. For audio
 issues, include the sample rate and whether input is enabled.
 
-If you own an 0204 USB, please report its USB product ID from System Information
-on your Mac. That is the first step toward adding it to the driver's device list.
+For the 0204 USB (`041e:3f19`), please include whether the main outputs and
+headphones work, the tested sample rates, and any analog loopback results.
 
 After that: MIDI, the 0404's unread extension units, and reports of whether
 176.4 and 192 kHz are clean in full duplex on your unit — `make loopback` with

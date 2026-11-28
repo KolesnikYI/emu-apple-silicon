@@ -1,201 +1,235 @@
 # Adding another E-MU device
 
-The 0202 USB, 0404 USB and Tracker Pre are all built on the CA0189, so they very
-likely speak the same protocol.
+The CA0189-based E-MU interfaces share much of their USB protocol, but their
+descriptors determine which rates, channel layouts, endpoints and controls are
+available. The Tracker Pre and 0404 USB have been verified on hardware; the
+0202 USB has community test reports. The 0204 USB has stereo playback and
+recording verified at 48 kHz through the installed two-part driver, including
+40 startup checks, fault recovery and reopening. Clock control passed at all
+six rates. Analog loopback, channel mapping, measured analog quality and
+listening checks at other rates remain unqualified. These hardware results
+cover the initial stereo ABI 2 driver. The current ABI 3 implementation adds
+four outputs through 96 kHz and Main/Aux headphone routing; it has passed
+hardware-free tests but has not yet been installed or tested on the 0204. See the
+[0204 verification report](issue-investigations/0204-VERIFICATION.md).
 
-**The 0404 USB has now been checked, and it does** — the clock unit, the rate
-codes and the whole transport carried over unchanged. It took one parser fix,
-for a MIDI interface the Tracker Pre does not have. What that looked like is
-written up in [FINDINGS.md](FINDINGS.md#the-0404-usb), and it is a fair guide to
-what the 0202 will cost.
+Read [FINDINGS.md](FINDINGS.md) before experimenting with clocking or alternate
+settings, and use the [two-part development driver](SPLIT-DRIVER.md) for
+deployment and hardware testing.
 
-Only the **0202 USB** is left. If you own one, an hour with `emu-probe` settles
-it, and the results are worth having even if you go no further.
+## 1. Identify and select the unit
 
-None of this requires modifying the driver, and none of it can damage the
-hardware — with one exception, called out below.
-
-## 1. Find out what it is
-
-```bash
-make
-ioreg -p IOUSB -w0 | grep -i "e-mu\|0x041e"
+```sh
+make tools
+ioreg -p IOUSB -w0 | rg -i 'e-mu|0x041e'
 ```
 
-Note the product ID. `shared/device.h` lists what the tools know about:
+`shared/device.h` contains the supported product identities. The known IDs are
+`3f0a` (Tracker Pre), `3f02` (0202 USB), `3f04` (0404 USB), and `3f19` (0204
+USB), all with vendor ID `041e`. A new identity belongs in that table, with
+`verified` kept false until the driver has actually been exercised against the
+hardware. The USB topology belongs in descriptors and their tests, rather than
+a per-model hard-coded endpoint table.
 
-```c
-static const EmuDeviceIdentity kEmuDevices[] = {
-    { 0x3f0a, "E-MU Tracker Pre",  true  },
-    { 0x3f02, "E-MU 0202 USB",     false },
-    { 0x3f04, "E-MU 0404 USB",     true  },
-};
+The audio plug-in already publishes multiple devices, up to `EMU_MAX_DEVICES`
+(currently four), with a separate engine and serial-based UID for each unit.
+Select the device explicitly during bring-up. Raw USB tools use a hexadecimal
+product ID:
+
+```sh
+EMU_PRODUCT=3f19 build/bin/emu-probe descriptors
 ```
 
-The 0202's product ID is an educated guess. If yours differs, correct it —
-correcting a wrong guess is itself a useful contribution.
+Core Audio tools select by UID or serial substring:
 
-Nothing else needs changing to probe a device in that table. The tools and the
-driver look for each known product in turn and take whichever is attached;
-`EMU_DEFAULT_PRODUCT_ID` only decides which one wins if you have two plugged in
-at once. Multi-device support in the plug-in is not written yet — it publishes
-one Core Audio device whichever hardware it finds.
-
-## 2. Read its descriptors
-
-```bash
-./build/bin/emu-probe descriptors captures/descriptors/<your-device>.bin
+```sh
+EMU_DEVICE=3F19 build/bin/hal-check
 ```
 
-If it fails to parse, the raw bytes are still written to the file you named.
-Send those — a descriptor this parser rejects is exactly the interesting case,
-and it is how the 0404's MIDI interface was found.
+The restart and recovery tests require a unique match. With two units of the
+same model, build the listing tool with `make build/bin/hal-stream`, list them
+with `build/bin/hal-stream --list` and use a unique serial substring or the full
+UID for `EMU_DEVICE`. `EMU_PRODUCT` selects a model, not an individual
+serial-numbered unit.
 
-Everything the driver needs to know is here. Compare against the Tracker Pre's
-table in [FINDINGS.md](FINDINGS.md#rates-and-service-intervals) and look for:
+## 2. Capture and inspect the descriptors
 
-- **Interface class.** The Tracker Pre reports `0xFF` on all three interfaces.
-  If yours reports `0x01`, it is a genuine USB Audio Class device and macOS may
-  already drive it without any of this.
-- **The clock extension unit.** Tracker Pre has exactly one, code `0xe301`, unit
-  ID 12; the 0404 has the same one plus three others. A different unit ID is
-  fine — the driver reads it from the descriptors. A *missing* one means clock
-  control works differently and needs investigation.
-- **Channel count.** The driver is stereo throughout: `CHANNELS` is fixed at 2 in
-  `driver/plugin.c` and `EMU_RING_CHANNELS` in `driver/ring.h`. The 0404 also
-  advertises four-channel alt settings, which is fine — alt settings are
-  selected by channel count as well as rate, so the stereo ones are used and the
-  rest ignored. A device offering *only* more than two channels would need real
-  work.
-- **Alt settings and rates.** Note which use `bInterval 3` versus `4`; that
-  distinction matters more than it looks.
+```sh
+EMU_PRODUCT=3f19 build/bin/emu-probe descriptors captures/descriptors/0204-usb-config.bin
+```
+
+Retain both the printed topology and raw `.bin`. The tool saves the raw bytes
+even if parsing fails. A descriptor fixture makes future parser changes
+testable without the hardware.
+
+Compare the result against the existing Tracker Pre and 0404 fixtures. Check:
+
+- **Interface class and subclass.** An audio-class interface does not by itself
+  prove that the whole device works with Apple's class driver. The existing
+  transport also handles E-MU's vendor-class audio interfaces. MIDI-streaming
+  interfaces must be distinguished from audio-streaming interfaces.
+- **Clock extension unit.** The existing units expose code `0xe301`. Its unit
+  ID is read from the descriptors; a different ID is acceptable. A missing
+  clock extension unit needs investigation before sending clock controls.
+- **Channel count and sample format.** Capture uses two channels;
+  `emu_output_channels()` in `shared/device.h` selects the playback channel
+  count by model and rate. The 0204 uses four outputs through 96 kHz and two
+  at 176.4/192 kHz; the other models use stereo. Confirm the matching alternate
+  settings for each direction and rate, including subframe size and bit
+  resolution. Four-channel alternatives cannot be sent stereo packets.
+- **Alternate settings, endpoints and intervals.** Record which settings use
+  `bInterval` 3 or 4, their maximum packet sizes, and the rates they advertise.
+  These feed scheduling and packet sizing.
+
+The captured [0204 configuration](../captures/descriptors/0204-usb-config.bin)
+contains 1,360 bytes and 28 alternate settings, including the two inactive
+settings. It advertises packed 24-bit stereo input and output at all six rates
+(44.1, 48, 88.2, 96, 176.4 and 192 kHz), control interface 0 and clock extension
+unit 12 (`0xe301`). It also has extension units 13 (`0xe302`) and 14 (`0xe303`),
+a status endpoint, and no MIDI-streaming interface. Four-channel output
+alternatives exist at 44.1/48 kHz with intervals 3 and 4, and at 88.2/96 kHz
+with interval 3; none are advertised at 176.4/192 kHz. These are descriptor
+observations, not streaming test results.
+
+The bundled `resources/EMU-driver-master-wouter1-repo/doc/Manual 0204.pdf`,
+pages 15–16, explains that headphones normally mirror outputs 1/2 and can
+instead receive an independent pair 3/4. At 176.4/192 kHz, that independent
+pair is disabled. The original Mac driver also disabled those high rates;
+the new driver's behaviour must be established separately on hardware.
+
+The current driver exposes outputs 3/4 and the headphone source control on the
+0204. On an idle device, `EMU_DEVICE=3F19 build/bin/hal-check headphones main`
+selects outputs 1/2; use `aux` for outputs 3/4 at rates through 96 kHz. The
+selection applies at the next stream start. High rates use Main and retain
+the selected Aux route for the return to a lower rate. This four-output
+implementation still needs hardware qualification separately from stereo.
 
 ## 3. Check clock control
 
-Read-only first:
+Stop playback and recording on the target unit before control and streaming
+experiments. Start with reads:
 
-```bash
-./build/bin/emu-probe clock
-./build/bin/emu-probe clock-support
+```sh
+EMU_PRODUCT=3f19 build/bin/emu-probe clock
+EMU_PRODUCT=3f19 build/bin/emu-probe clock-support
 ```
 
-If those answer sensibly, the extension-unit protocol is shared and most of the
-work is already done.
+Then test writing supported rates and reading them back:
 
-**Then the one risky step.** `clock-sweep` writes to the device:
-
-```bash
-./build/bin/emu-probe clock-sweep
+```sh
+EMU_PRODUCT=3f19 build/bin/emu-probe clock-sweep
 ```
 
-It sets every rate, verifies each by read-back, and restores what it found. On
-the Tracker Pre this is safe and repeatable.
+`clock-sweep` changes the hardware rate and restores the original setting.
+Record the complete output; clock read-back alone does not verify audio.
 
-The hazard is documented in FINDINGS: selecting an alternate setting whose rate
-disagrees with the active clock wedges the device into refusing all control
-transfers, and only a physical replug recovers it. `emu-probe` sets the rate
-before any alt setting and refuses to continue if the rate did not verify, so it
-should not happen — but if the device goes unresponsive, **unplug it and plug it
-back in**. Do not use `emu-probe reset`; re-enumeration was observed to lose the
-device entirely.
+Selecting an alternate setting whose rate disagrees with the active clock has
+wedged tested devices into refusing control transfers. `emu-probe` sets and
+verifies the rate before selecting an alternate setting. If the device becomes
+unresponsive, physically unplug and reconnect it. Do not use `emu-probe reset`:
+USB re-enumeration was observed to lose the device entirely. See
+[FINDINGS.md](FINDINGS.md) for the observations.
 
-## 4. Check streaming
+## 4. Check the raw transport
 
-```bash
-./build/bin/emu-probe capture 48000 4000 /tmp/trace.csv
+```sh
+EMU_PRODUCT=3f19 build/bin/emu-probe capture 48000 4000 /tmp/0204-trace.csv
 ```
 
-Look for `deviation` within a few ppm and a sane packet size distribution. Then
-the real test — this plays a 440 Hz tone, so turn the volume down:
+Inspect the packet-size distribution and clock deviation. The following
+duplex test plays a tone; lower the listening level before running it:
 
-```bash
-./build/bin/emu-probe play 48000 5000 440 15
+```sh
+EMU_PRODUCT=3f19 build/bin/emu-probe play 48000 5000 440 15
 ```
 
-`STABLE` with a small tracking error, and an audible clean sine, means the
-transport works and the device is supportable.
+Retain the diagnostics and whether the tone is clean on the main outputs and
+headphones. A `STABLE` result is useful transport evidence, but does not
+replace recording, channel-routing and lifecycle checks through Core Audio.
+Start at 48 kHz, then test other advertised stereo rates individually.
 
-## 5. MIDI, if it has it
+## 5. Deploy and test through Core Audio
 
-If `descriptors` printed a `MIDI interface` line, the CoreMIDI driver should
-already handle it — the transport is descriptor-driven. Connect a DIN cable
-from the device's MIDI OUT to its MIDI IN and run:
+Check whether a development engine is already registered:
 
-```
-./build/bin/emu-probe midi-loopback
-```
-
-`PASS` means the pipes, the packet framing and the physical ports all work.
-(If the MIDI driver is already installed, `make uninstall-midi` first — it
-holds the interface.) Then `make install` and verify the CoreMIDI path the
-same way: `./build/bin/midi-check dump` in one terminal, `send` in another.
-
-## 6. Make it official
-
-If all of that worked, two changes finish the job:
-
-- set `verified` to `true` for the device in `shared/device.h`
-- commit the raw `.bin` under `captures/descriptors/` and add a test over it in
-  `rust/emu-ca0189/tests/descriptor_tests.rs`
-
-The fixture is the part that lasts. The 0404's tests pin down the alt-setting
-count, the clock unit and the fact that a stereo alt exists at every rate — all
-things a future refactor could quietly break with no hardware in the room.
-
-## What to send back
-
-Even a partial result is useful:
-
-- the `descriptors` output, and the raw `.bin` — parsed or not
-- what `clock` and `clock-support` said
-- whether `clock-sweep` verified every rate
-- whether `play` produced a clean tone
-- the product ID, and the exact model name printed on the box
-
-## What would need writing
-
-If the descriptors match the shape of the two known devices, probably very
-little — the parser, feedback model and transport are all descriptor-driven
-already, and the 0404 needed no changes to any of them.
-
-If they differ, the likely work is:
-
-- **More than two channels.** Currently fixed at 2 throughout. The ring, the
-  format description, and the Core Audio stream configuration all assume stereo.
-  A device that offers stereo alongside more channels costs nothing; one that
-  offers only more does.
-- **Multi-device support in the plug-in.** It publishes one Core Audio device
-  even when several are attached. Supporting them all means one device object
-  per USB device, and an engine instance per device rather than the single
-  global one in `driver/usb_engine.c`.
-- **Different extension units.** E-MU's header defines codes `0xe302` through
-  `0xe306` for clock source, digital I/O, device options, direct monitoring and
-  metering. The Tracker Pre has none of them; the 0404 has three, still unread.
-  They are the route to exposing a device's own controls.
-- **MIDI.** Written, for devices that advertise USB-MIDI 1.0 the way the 0404
-  does: the parser picks up the interface and the CoreMIDI plug-in drives it
-  with no per-device code. A device whose MIDI is *not* standard USB-MIDI —
-  the Tracker Pre advertises no MIDI interface at all despite having DIN
-  ports — is unexplored territory.
-
----
-
-## With more than one device attached
-
-`emu-probe` talks to the hardware directly and takes the first known device it
-finds. To aim it at a particular model:
-
-```bash
-EMU_PRODUCT=3f04 build/bin/emu-probe descriptors
+```sh
+./scripts/engine-service.sh status
 ```
 
-The Core Audio tools (`hal-check`, `hal-loopback`, `hal-record`, `hal-trace`)
-select by UID or serial instead:
+If registered, use its checkout and run `make engine-status` to inspect the
+running build and devices. For the first split installation, or after changing
+the resident HAL or shared ABI, stop audio and run:
 
-```bash
-EMU_DEVICE=3F04 build/bin/hal-check
+```sh
+make MODE=two-part
+make MODE=two-part install
+make engine-status
 ```
 
-Both matter when adding a device: you will usually have a known-good unit
-plugged in alongside the new one, and without a selector every tool would keep
-answering about the wrong box.
+Installation requires admin credentials and restarts system audio. Leave the
+split driver installed between iterations. After an engine-only change, stop
+streams on the E-MU units and run `make reload`; it rebuilds the engine and
+checks that the Core Audio and HAL host PIDs survive the reload. Plain `make`
+and `make install` remain the one-part release workflow.
+
+Run hardware tests from a Mac login session on the idle target interface:
+
+```sh
+make test-build
+EMU_DEVICE=3F19 build/bin/hal-check
+EMU_DEVICE=3F19 make test-device
+```
+
+`test-device` opens its own silent stream and checks restarts, startup retries
+and recovery while preserving the system sound selections. It does not prove
+audible quality. Follow with listening, recording and analog loopback at the
+rates being claimed. Turn hardware direct monitoring off for loopback tests,
+connect left output to input 1 and right output to input 2, and keep levels
+below clipping:
+
+```sh
+EMU_DEVICE=3F19 build/bin/hal-loopback all
+```
+
+Record rate, buffer size, input mode and driver build for every result. Test
+rate changes, unplug/replug, sleep/wake and simultaneous operation alongside
+a previously supported unit separately. See the [test guide](../tests/README.md)
+and [split-driver guide](SPLIT-DRIVER.md) for prerequisites and interpretation.
+
+## 6. MIDI, if advertised
+
+The 0404 USB has DIN MIDI ports and a MIDI-streaming interface. Tracker Pre,
+0202 USB and 0204 USB have no DIN MIDI ports; do not infer MIDI capability from
+the shared chip or generic manual text.
+
+For a new device that advertises standard USB-MIDI 1.0, the existing CoreMIDI
+transport is descriptor-driven. Test the installed plug-in with `midi-check`,
+then connect MIDI OUT to MIDI IN for a physical loopback. Raw
+`emu-probe midi-loopback` needs exclusive access to the MIDI interface; an
+installed MIDI driver may already own it. Audio can publish multiple units,
+but the current MIDI plug-in publishes only the first MIDI-capable unit.
+
+## 7. Record what was established
+
+Add the raw descriptor `.bin` under `captures/descriptors/`, retain its printed
+topology, and cover it in `rust/emu-ca0189/tests/descriptor_tests.rs`. Pin the
+clock unit, stream counts, sample formats, endpoint intervals and stereo
+alternate-setting selection at each advertised rate. Run `make test` before
+submitting driver changes.
+
+Keep discovery, clock control and streaming qualification distinct. For an
+unqualified unit, retain `verified = false` and describe which steps have
+actually run. Mark hardware support only after recording driver test results,
+including any rates or modes that failed or remain untested. A descriptor
+fixture alone does not demonstrate playback, recording or recovery. The 0204
+report distinguishes its completed clock and stereo ABI 2 checks from the
+hardware-free ABI 3 checkpoint and remaining hardware checks.
+
+Useful evidence for a report includes:
+
+- Model, product ID, Mac model and macOS version.
+- Raw descriptors and parsed topology.
+- `clock`, `clock-support` and `clock-sweep` output.
+- Raw transport diagnostics and listening observations.
+- Installed build from `hal-check`, per-device test logs and analog results.
+- Remaining limits, including unqualified rates, output pairs and headphone routing.

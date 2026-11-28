@@ -37,7 +37,9 @@ EMU_DEVICE=3F0A make test-device
 
 `make reload` rebuilds the engine, requests a clean shutdown and waits for launchd to start the replacement and the HAL to reconnect. It reports the old and new engine PIDs along with the Core Audio and HAL host PIDs. Routine reloads run under your account without sudo or restarting Core Audio. Use the split install command again when changing the installed HAL, its remote-engine client, or the shared ABI.
 
-The example targets the Tracker Pre. Use `3F04` for the 0404 USB. To distinguish two units of the same model, run `make test-build`, list the UIDs with `build/bin/hal-stream --list`, and pass the full UID in quotes. `test-device` opens its own silent stream. It runs 20 ordinary restarts, 20 starts with an injected fault, then exercises recovery and reopens the stream. Leave the system defaults as they are and keep other audio clients off the unit under test.
+The example targets the Tracker Pre. Use `3F04` for the 0404 USB or `3F19` for the 0204 USB. To distinguish two units of the same model, run `make test-build`, list the UIDs with `build/bin/hal-stream --list`, and pass the full UID in quotes. `test-device` opens its own silent stream. It runs 20 ordinary restarts, 20 starts with an injected fault, then exercises recovery and reopens the stream. Leave the system defaults as they are and keep other audio clients off the unit under test.
+
+The 0204 implementation uses two inputs, four outputs through 96 kHz and two outputs at 176.4/192 kHz. On an idle unit, `EMU_DEVICE=3F19 build/bin/hal-check headphones main` or `aux` selects the headphone pair for the next stream start; Aux requires a rate through 96 kHz. This is shared ABI 3: upgrading from the initial stereo ABI 2 driver requires installing the HAL and engine together. Only the earlier stereo driver has hardware qualification so far; see the [0204 verification report](issue-investigations/0204-VERIFICATION.md).
 
 For the Tracker Pre stereo analog checks, patch left output to input 1 and right output to input 2. Set levels below clipping and turn hardware direct monitoring off before running the test.
 

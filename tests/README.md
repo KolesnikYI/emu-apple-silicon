@@ -64,7 +64,7 @@ and recording on that unit before starting the tests.
 ```sh
 EMU_DEVICE=3F04 make test-integration   # 0404 USB
 EMU_DEVICE=3F0A make test-integration   # Tracker Pre
-EMU_DEVICE=3F19 make test-integration   # 0204 USB stereo
+EMU_DEVICE=3F19 make test-integration   # 0204 USB
 ```
 
 Use a unique UID or serial substring instead when multiple units have the same
@@ -86,6 +86,15 @@ Both use `tests/integration/hal-restart-test.c`. They preserve the default outpu
 sample rate and volume, but deliberately start streams and, in the second test,
 exercise failure recovery. They measure binding and counters, **not audible
 quality**. An older installed driver may reject the startup fault command.
+
+The current 0204 implementation exposes two inputs, four outputs through
+96 kHz and two outputs at 176.4/192 kHz. Its Main/Aux headphone source is set
+while idle with `EMU_DEVICE=3F19 build/bin/hal-check headphones main` or `aux`
+and applied at the next stream start; Aux requires a rate through 96 kHz.
+Silent tests do not establish physical routing. The existing
+[0204 hardware results](../docs/issue-investigations/0204-VERIFICATION.md)
+qualify the initial stereo ABI 2 driver; four-output ABI 3 has passed
+hardware-free tests and still needs installation and hardware qualification.
 
 If a test fails, retain its output, `hal-check` diagnostics and the installed
 version. Stop competing audio clients before retrying. To disarm a pending
