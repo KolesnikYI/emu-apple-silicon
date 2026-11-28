@@ -1,0 +1,585 @@
+warning: field `nominal_hz` is never read
+  --> tests/clock_tests.rs:20:5
+   |
+19 | struct Trace {
+   |        ----- field in this struct
+20 |     nominal_hz: u32,
+   |     ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `emu-ca0189` (test "clock_tests") generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.08s
+     Running unittests src/lib.rs (target/debug/build/emu-ca0189/3dbd0433a57c0439/out/emu_ca0189-3dbd0433a57c0439)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/clock_tests.rs (target/debug/build/emu-ca0189/ae56ef02c0a9e700/out/clock_tests-ae56ef02c0a9e700)
+
+running 27 tests
+test corrects_the_feedback_scaling_at_every_published_rate ... ok
+test feedback_queue_is_fifo_and_bounded ... ok
+test feedback_queue_wraps_without_losing_order ... ok
+test frames_in_packet_floors_and_survives_nonsense ... ok
+test nominal_rate_averages_exactly_on_fractional_rates ... ok
+test nominal_rate_is_exact_on_integer_rates ... ok
+test nominal_rate_only_ever_yields_floor_or_ceiling ... ok
+test output_packet_bytes_uses_the_output_format ... ok
+test capture_frame_counts_drive_playback_requests ... ok
+test refuses_to_correct_what_the_model_cannot_explain ... ok
+test service_interval_follows_binterval ... ok
+test measuring_across_the_startup_ramp_is_visibly_wrong ... ok
+test the_correction_preserves_the_devices_own_deviation ... ok
+test phase_alignment_ramp_corrects_every_tenth_interval ... ok
+test timestamp_filter_output_is_monotonic ... ok
+test timestamp_filter_rebase_crosses_a_known_gap_without_resetting ... ok
+test timestamp_filter_snaps_on_a_stall_sized_gap ... ok
+test timestamp_filter_snaps_on_discontinuity ... ok
+test binterval_3_packets_carry_exactly_four_extra_bytes ... ok
+test timestamp_filter_tracks_a_clean_clock_exactly ... ok
+test timestamp_filter_converges_to_an_offset_rate ... ok
+test flooring_per_packet_matters_on_real_data ... ok
+test timestamp_filter_suppresses_scheduling_jitter ... ok
+test binterval_4_packets_are_whole_sample_frames ... ok
+test fractional_rates_distribute_two_packet_sizes ... ok
+test settled_integer_rates_hold_exactly_nominal ... ok
+test clock_estimator_converges_to_nominal_on_every_trace ... ok
+
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/descriptor_tests.rs (target/debug/build/emu-ca0189/ba89097c8f6fb00a/out/descriptor_tests-ba89097c8f6fb00a)
+
+running 33 tests
+test advertises_all_six_sample_rates ... ok
+test clock_rate_request_matches_emu_driver_encoding ... ok
+test capture_interface_has_no_feedback_endpoint ... ok
+test control_interface_is_zero ... ok
+test descriptor_rates_all_map_to_device_rate_codes ... ok
+test every_0204_rate_has_a_matching_stereo_service_interval ... ok
+test every_0404_rate_is_available_in_stereo_both_ways ... ok
+test every_streaming_alt_is_24_bit_stereo ... ok
+test finds_the_clock_rate_extension_unit ... ok
+test max_packet_size_is_large_enough_for_the_advertised_rate ... ok
+test parses_the_0404_configuration ... ok
+test parses_the_captured_configuration ... ok
+test playback_interface_has_an_explicit_feedback_endpoint ... ok
+test rate_codes_round_trip ... ok
+test rejects_descriptor_claiming_to_run_past_the_end ... ok
+test rejects_total_length_beyond_the_buffer ... ok
+test rejects_truncated_input ... ok
+test rejects_wrong_descriptor_type ... ok
+test rejects_zero_length_descriptor_rather_than_looping ... ok
+test the_0204_audio_endpoints_carry_packed_s24_with_playback_feedback ... ok
+test the_0204_exposes_the_existing_clock_rate_protocol ... ok
+test the_0204_four_channel_playback_requires_short_intervals_above_48k ... ok
+test the_0204_has_no_midi_interface ... ok
+test the_0404_advertises_all_six_sample_rates ... ok
+test the_0404_clock_rate_unit_matches_the_tracker_pre ... ok
+test the_0404_exposes_the_extra_extension_units ... ok
+test the_0404_midi_interface_contributes_no_alt_settings ... ok
+test the_0404_midi_interface_is_modelled ... ok
+test the_0404_offers_four_channel_alt_settings_too ... ok
+test the_tracker_pre_has_no_midi_interface ... ok
+test zero_bandwidth_alt_zero_exists_on_both_streaming_interfaces ... ok
+test truncating_anywhere_never_panics ... ok
+test truncating_the_0404_anywhere_never_panics ... ok
+
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/headphone_tests.rs (target/debug/build/emu-ca0189/63b796ac7ea643f3/out/headphone_tests-63b796ac7ea643f3)
+
+running 5 tests
+test auxiliary_headphones_require_a_known_rate_up_to_96k ... ok
+test candidate_read_uses_the_discovered_unit_and_interface ... ok
+test headphone_setup_ffi_checks_output_pointers ... ok
+test unknown_or_partial_headphone_replies_are_not_guessed ... ok
+test headphone_write_matches_the_linux_0204_quirk ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/midi_tests.rs (target/debug/build/emu-ca0189/047065a998338893/out/midi_tests-047065a998338893)
+
+running 19 tests
+test decode_gives_back_the_bytes_the_cin_promises ... ok
+test a_status_byte_abandons_an_unterminated_sysex ... ok
+test every_encoded_packet_decodes_back_to_the_original_stream ... ok
+test note_on_and_off ... ok
+test realtime_inside_sysex_leaves_the_transfer_intact ... ok
+test realtime_messages_pass_through_alone ... ok
+test realtime_interleaved_mid_message_does_not_break_it ... ok
+test reserved_cins_decode_to_nothing ... ok
+test running_status_reuses_the_last_status_byte ... ok
+test shortest_possible_sysex ... ok
+test stray_data_bytes_are_dropped ... ok
+test sysex_ending_on_a_packet_boundary ... ok
+test sysex_whose_tail_is_f7_alone ... ok
+test sysex_with_two_bytes_in_the_last_packet ... ok
+test system_common_does_not_establish_running_status ... ok
+test system_common_messages ... ok
+test the_cable_number_lands_in_the_high_nibble ... ok
+test two_byte_channel_messages ... ok
+test undefined_status_bytes_are_dropped ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests emu_ca0189
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+analysers, against signals whose faults are known
+
+  ok   level of a -12 dBFS tone                       -12.04 dBFS, wanted -12.04
+  ok   a clean tone reads clean                       THD+N -153.5 dB over 16 blocks
+  ok   a clean tone does not move                     phase span 0.0000 deg, 0.0000 frames
+  ok   block-to-block difference is nil               0
+  ok   a swapped channel shows in the rival bin       own bin -198.1 dBFS, rival bin -12.0 dBFS
+  ok   a -40 dB harmonic reads as -40 dB              read -40.00 dB, put in -40.00 dB
+  ok   a 100-frame hole is caught, in the right block THD+N -16.1 dB in block 5, put the hole in block 5
+  ok   and located to the frame                       peak 0.250 at frame 21504, put it at 21480
+  ok   a 3-frame slip is counted, in the right block  read 3.000 frames in block 8, dropped 3 at block 8
+  ok   and is invisible to THD+N, as expected         THD+N still -153.5 dB
+  ok   a one-frame-per-block drift reads as drift     7.470 deg/block, wanted 7.471
+  ok   a 137-frame delay is found exactly             found 137.000, put it at 137.000 (r=1.0000, polarity +1)
+  ok   a quarter-frame delay is interpolated          found 1024.244, put it at 1024.250 (r=0.9904, polarity +1)
+  ok   an inverted loopback is reported inverted      found 512.000, put it at 512.000 (r=1.0000, polarity -1)
+  ok   and still found under -34 dB of noise          found 733.003, put it at 733 (r=0.9986)
+
+  15 checks, 0 failed
+Normal completion control
+  PASS successful playback accounts frames and replenishes the queue
+
+Playback abort: stopping=0, faulted=0
+  observed: frame count +0, callback submissions 0, pending 0
+  PASS cancelled future intervals do not advance the audio timeline
+  PASS abort completion does not restart the cancelled request
+  PASS next startup submission does not reuse an owned request
+
+Playback abort: stopping=0, faulted=1
+  observed: frame count +0, callback submissions 0, pending 0
+  PASS cancelled future intervals do not advance the audio timeline
+  PASS abort completion does not restart the cancelled request
+
+Playback abort: stopping=1, faulted=0
+  observed: frame count +0, callback submissions 0, pending 0
+  PASS cancelled future intervals do not advance the audio timeline
+  PASS abort completion does not restart the cancelled request
+
+Capture abort: stopping=0, faulted=0
+  observed: frame count +0, callback submissions 0, pending 0
+  PASS cancelled future intervals do not advance the audio timeline
+  PASS abort completion does not restart the cancelled request
+  PASS next startup submission does not reuse an owned request
+
+Capture abort: stopping=0, faulted=1
+  observed: frame count +0, callback submissions 0, pending 0
+  PASS cancelled future intervals do not advance the audio timeline
+  PASS abort completion does not restart the cancelled request
+
+Capture abort: stopping=1, faulted=0
+  observed: frame count +0, callback submissions 0, pending 0
+  PASS cancelled future intervals do not advance the audio timeline
+  PASS abort completion does not restart the cancelled request
+  PASS partial setup releases source without a published run loop
+  PASS idle diagnostics report the armed startup fault
+
+Outstanding request guard
+  PASS duplicate submit is refused before buffer writes or timeline changes
+
+Delayed startup retry (playback only)
+  PASS one-shot stale startup recovers
+  PASS retry waits for callbacks delayed beyond the old 50 ms timeout
+  PASS adaptive startup lead is preserved
+  PASS rebuilt map and frame anchor share the original resume point
+  PASS cancelled callbacks did not advance either cursor or the published timeline
+  PASS rebuilt queue owns each request exactly once
+  PASS startup fault is consumed once
+  PASS final drain returns every outstanding request
+
+Delayed startup retry (duplex)
+  PASS one-shot stale startup recovers
+  PASS retry waits for callbacks delayed beyond the old 50 ms timeout
+  PASS adaptive startup lead is preserved
+  PASS rebuilt map and frame anchor share the original resume point
+  PASS cancelled callbacks did not advance either cursor or the published timeline
+  PASS rebuilt queue owns each request exactly once
+  PASS startup fault is consumed once
+  PASS final drain returns every outstanding request
+
+Exhausted setup retries
+  PASS persistent stale startup returns failure after bounded retries
+  PASS all four attempts preserve exclusive request ownership
+  PASS partial queue on final failure drains before cleanup
+
+Feedback drain
+  PASS feedback request is tracked
+  PASS disabled feedback endpoint still returns outstanding ownership
+Output books read during writes
+  PASS a write with no session is counted as refused, not lost from the count
+    20000 readings, 0 torn, 19437568 frames offered
+  PASS every reading has offered == bound + unmapped
+  PASS frames no request covered stay visible as unmapped
+  PASS a write turned away mid-session is refused and visible
+  PASS reset preserves the accounting of a concurrent write
+
+Asymmetric audio alternate settings
+  PASS quad output chooses the matching short capture interval, not the longest capture alt
+  PASS stereo retains the largest common service interval
+  PASS individually valid directions without a common interval are refused
+  PASS playback alone does not require a capture alternate setting
+  PASS the selector does not substitute a different rate or channel count
+
+Captured device alternate settings
+  PASS 3f19 at 44100 Hz selects 4 OUT only, interval 4
+  PASS 3f19 at 44100 Hz selects 4 OUT / 2 IN, interval 4
+  PASS 3f19 at 48000 Hz selects 4 OUT only, interval 4
+  PASS 3f19 at 48000 Hz selects 4 OUT / 2 IN, interval 4
+  PASS 3f19 at 88200 Hz selects 4 OUT only, interval 3
+  PASS 3f19 at 88200 Hz selects 4 OUT / 2 IN, interval 3
+  PASS 3f19 at 96000 Hz selects 4 OUT only, interval 3
+  PASS 3f19 at 96000 Hz selects 4 OUT / 2 IN, interval 3
+  PASS 3f19 at 176400 Hz selects 2 OUT only, interval 3
+  PASS 3f19 at 176400 Hz selects 2 OUT / 2 IN, interval 3
+  PASS 3f19 at 192000 Hz selects 2 OUT only, interval 3
+  PASS 3f19 at 192000 Hz selects 2 OUT / 2 IN, interval 3
+  PASS 3f04 at 44100 Hz selects 2 OUT only, interval 4
+  PASS 3f04 at 44100 Hz selects 2 OUT / 2 IN, interval 4
+  PASS 3f04 at 48000 Hz selects 2 OUT only, interval 4
+  PASS 3f04 at 48000 Hz selects 2 OUT / 2 IN, interval 4
+  PASS 3f04 at 88200 Hz selects 2 OUT only, interval 4
+  PASS 3f04 at 88200 Hz selects 2 OUT / 2 IN, interval 4
+  PASS 3f04 at 96000 Hz selects 2 OUT only, interval 4
+  PASS 3f04 at 96000 Hz selects 2 OUT / 2 IN, interval 4
+  PASS 3f04 at 176400 Hz selects 2 OUT only, interval 3
+  PASS 3f04 at 176400 Hz selects 2 OUT / 2 IN, interval 3
+  PASS 3f04 at 192000 Hz selects 2 OUT only, interval 3
+  PASS 3f04 at 192000 Hz selects 2 OUT / 2 IN, interval 3
+  PASS 3f0a at 44100 Hz selects 2 OUT only, interval 4
+  PASS 3f0a at 44100 Hz selects 2 OUT / 2 IN, interval 4
+  PASS 3f0a at 48000 Hz selects 2 OUT only, interval 4
+  PASS 3f0a at 48000 Hz selects 2 OUT / 2 IN, interval 4
+  PASS 3f0a at 88200 Hz selects 2 OUT only, interval 4
+  PASS 3f0a at 88200 Hz selects 2 OUT / 2 IN, interval 4
+  PASS 3f0a at 96000 Hz selects 2 OUT only, interval 4
+  PASS 3f0a at 96000 Hz selects 2 OUT / 2 IN, interval 4
+  PASS 3f0a at 176400 Hz selects 2 OUT only, interval 3
+  PASS 3f0a at 176400 Hz selects 2 OUT / 2 IN, interval 3
+  PASS 3f0a at 192000 Hz selects 2 OUT only, interval 3
+  PASS 3f0a at 192000 Hz selects 2 OUT / 2 IN, interval 3
+
+Four-channel playback binding
+  PASS packing preserves all four channels and clips without overrunning the output
+  PASS software gain applies to every channel in a four-channel frame
+  PASS a write crossing USB requests advances the source by four samples per frame
+  PASS binding leaves unwritten frames and surrounding bytes untouched
+  PASS four-channel playback accounts sample frames, not channel samples
+
+Stereo capture beside four-channel playback
+  PASS capture counts frames using its six-byte stride, independent of playback's twelve
+  PASS each half-millisecond capture packet feeds one correctly sized playback packet
+  PASS the stereo decoder skips each short-interval packet header
+
+0204 headphone source control
+  PASS headphones default to main and can cache auxiliary while idle
+  PASS auxiliary SET_CUR uses the descriptor's XU and control interface with the two-byte payload
+  PASS high-rate stereo selects main without overwriting the desired auxiliary route
+  PASS returning below 96 kHz restores auxiliary with one SET and no GET per setup
+  PASS an unadvertised headphone control is refused before USB access
+  PASS a failed headphone SET is surfaced and still releases the device
+  PASS the cached headphone route cannot change during a stream
+  PASS invalid headphone sources are refused
+  PASS other models accept the default without sending a 0204 vendor control
+
+0 invariant failures.
+HAL surface matches tests/regression/hal-surface.expected
+Loopback routing: 64 checks, 0 failures.
+The shared playback store: 2 output channels, stereo capture
+  PASS a fresh region validates
+  PASS output geometry is 2 channels while capture stays stereo
+  PASS a three-channel playback region is refused
+  PASS a playback stride beyond the allocation is refused
+  PASS the write that does not fit is refused whole, before anything is bound
+  PASS every frame handed on is the one published for its sample time (32768 frames, 0 wrong)
+  PASS it carries on across further laps with nothing lost (179200 frames, 0 wrong)
+  PASS rewrites and whole-lap jumps keep their own frames
+  PASS with every record slot taken, further writes are refused and the queued ones survive
+  PASS a record with an impossible length is skipped, not followed
+  PASS indices the engine left inconsistent make the HAL refuse, not overwrite
+  PASS and the pump starts again from where the HAL is rather than reading what it finds
+  PASS a new session's discard puts both sides back in step
+  PASS an oversized write is refused
+The shared playback store: 4 output channels, stereo capture
+  PASS a fresh region validates
+  PASS output geometry is 4 channels while capture stays stereo
+  PASS a three-channel playback region is refused
+  PASS a playback stride beyond the allocation is refused
+  PASS the write that does not fit is refused whole, before anything is bound
+  PASS every frame handed on is the one published for its sample time (32768 frames, 0 wrong)
+  PASS it carries on across further laps with nothing lost (179200 frames, 0 wrong)
+  PASS rewrites and whole-lap jumps keep their own frames
+  PASS with every record slot taken, further writes are refused and the queued ones survive
+  PASS a record with an impossible length is skipped, not followed
+  PASS indices the engine left inconsistent make the HAL refuse, not overwrite
+  PASS and the pump starts again from where the HAL is rather than reading what it finds
+  PASS a new session's discard puts both sides back in step
+  PASS an oversized write is refused
+
+0 failures.
+Connection and inventory
+  PASS plug-in initializes
+  PASS both units are published
+  PASS slot 0 is the Tracker Pre with a serial-derived UID
+  PASS slot 1 is the 0404
+  PASS the engine is another process (pid 26193, HAL 26195)
+Before any session
+  PASS reading with no session returns silence
+One device, 48 kHz / 128 frames
+  PASS StartIO
+  PASS the clock anchor exists when StartIO returns
+  PASS 48 kHz / 128: 375 cycles, 47312 frames checked, 0 misplaced
+  PASS 48 kHz / 128: 100.00% of frames arrived in time (0 late, as silence)
+  PASS 48 kHz / 128: slowest GetZeroTimeStamp 0.003 ms
+  PASS 48 kHz / 128: 375 writes forwarded, 100.0% within 1 ms, worst 0.430 ms, queue depth <= 1
+  PASS a negative sample time writes nothing and reads silence
+  PASS an oversized write is refused, not copied
+A stale stop, and a second HAL
+  PASS a stop naming an earlier session is refused
+  PASS ...and the current session keeps running
+  PASS a second HAL is refused while the first is connected
+  PASS ...and cannot stop the first one's session
+  PASS the session is still running
+Stop, final figures, restart
+  PASS StopIO
+  PASS engine reports stopped
+  PASS the refused write is counted as dropped frames
+  PASS every frame handed over is accounted for after the stop (52097)
+  PASS the last session's figures survive it
+  PASS StartIO again
+  PASS second session: 93 cycles, 22864 frames checked, 0 misplaced
+  PASS second session: 100.00% of frames arrived in time (0 late, as silence)
+  PASS second session: slowest GetZeroTimeStamp 0.002 ms
+  PASS second session: 92 writes forwarded, 100.0% within 1 ms, worst 0.391 ms, queue depth <= 1
+  PASS a new session is a new timeline (seed 2 -> 3)
+Written and bound, read across the process boundary
+  PASS no reading shows the write as written and not bound (0 of 60 did)
+  PASS ...and it is all there once the engine has published (512 written, 512 bound)
+  PASS nothing is left in flight and nothing was dropped
+  PASS a write the engine never received is written, unbound and counted as dropped
+Two devices at once: 44.1 kHz / 64 and 96 kHz / 512
+  PASS both start
+  PASS Tracker Pre 44.1 kHz: 1033 cycles, 65588 frames checked, 0 misplaced
+  PASS Tracker Pre 44.1 kHz: 100.00% of frames arrived in time (0 late, as silence)
+  PASS Tracker Pre 44.1 kHz: slowest GetZeroTimeStamp 0.004 ms
+  PASS Tracker Pre 44.1 kHz: 1033 writes forwarded, 100.0% within 1 ms, worst 0.503 ms, queue depth <= 1
+  PASS 0404 96 kHz: 281 cycles, 141984 frames checked, 0 misplaced
+  PASS 0404 96 kHz: 100.00% of frames arrived in time (0 late, as silence)
+  PASS 0404 96 kHz: slowest GetZeroTimeStamp 0.005 ms
+  PASS 0404 96 kHz: 281 writes forwarded, 100.0% within 1 ms, worst 0.449 ms, queue depth <= 1
+  PASS both ran past a full lap of the shared rings
+  PASS each keeps its own clock (64518 vs 140448 frames)
+Volume
+  PASS StartIO
+  PASS at half volume: 150 cycles, 18512 frames checked, 0 misplaced
+  PASS at half volume: 100.00% of frames arrived in time (0 late, as silence)
+  PASS at half volume: slowest GetZeroTimeStamp 0.004 ms
+  PASS at half volume: 149 writes forwarded, 100.0% within 1 ms, worst 0.446 ms, queue depth <= 1
+Faults
+  PASS arm the one-shot startup fault
+  PASS it reads back armed while idle
+  PASS the start consumed it (none)
+  PASS an engine that gives up takes the device offline
+  PASS ...and Core Audio is told
+  PASS the session is over on the HAL side
+  PASS clearing the fault revives it
+  PASS and it starts again
+  PASS after the fault: 112 cycles, 13648 frames checked, 0 misplaced
+  PASS after the fault: 100.00% of frames arrived in time (0 late, as silence)
+  PASS after the fault: slowest GetZeroTimeStamp 0.001 ms
+  PASS after the fault: 111 writes forwarded, 100.0% within 1 ms, worst 0.413 ms, queue depth <= 1
+Hot-plug
+  PASS unplugging the 0404 withdraws it
+  PASS plugging it back publishes it
+  PASS with the same UID
+The engine dies while streaming, half way through publishing its clock
+  PASS StartIO
+  PASS the device goes offline
+  PASS the clock was left mid-publication
+  PASS a reader of it gives up instead of spinning
+  PASS GetZeroTimeStamp keeps answering, promptly, on the same timeline (0.001 ms worst)
+  PASS IO goes on harmlessly: silence in, writes dropped
+  PASS its figures from the last half second are still readable (39072 frames played)
+  PASS launchd restarts the engine and the HAL reconnects
+  PASS it is a new engine process (pid 26193 -> 26278), same HAL (26195)
+  PASS the devices were never withdrawn
+  PASS and kept their settings
+  PASS another client starting gets a stream from the new engine
+  PASS that start is a live engine session
+  PASS alive again
+  PASS on the replacement engine: 187 cycles, 23248 frames checked, 0 misplaced
+  PASS on the replacement engine: 100.00% of frames arrived in time (0 late, as silence)
+  PASS on the replacement engine: slowest GetZeroTimeStamp 0.005 ms
+  PASS on the replacement engine: 186 writes forwarded, 100.0% within 1 ms, worst 0.438 ms, queue depth <= 1
+  PASS the first client's late stop does not end the second client's session
+  PASS the second client's stop does
+The engine dies after binding a write, before publishing it
+  PASS StartIO
+  PASS the device goes offline
+  PASS the write was submitted and is in nobody's published figures (256 submitted, 0 written, 0 bound)
+  PASS ...and is reported as unreconciled, not as nothing (256 unreconciled, 0 queued)
+  PASS the producer's count reconciles with the rest
+  PASS the HAL reconnects to the replacement
+  PASS and a client that reopens gets a stream
+A clean engine reload: emu-engine ctl shutdown
+  PASS the engine acknowledges the shutdown before it exits
+  PASS the HAL sees it go
+  PASS and sees its replacement
+  PASS new engine process (pid 26286 -> 26291)
+  PASS idle devices were not disturbed
+  PASS StartIO
+  PASS after the reload, at the volume set before it: 187 cycles, 23248 frames checked, 0 misplaced
+  PASS after the reload, at the volume set before it: 100.00% of frames arrived in time (0 late, as silence)
+  PASS after the reload, at the volume set before it: slowest GetZeroTimeStamp 0.005 ms
+  PASS after the reload, at the volume set before it: 187 writes forwarded, 100.0% within 1 ms, worst 0.496 ms, queue depth <= 1
+  PASS no shared region had to be abandoned so far
+An engine that hangs
+  PASS StartIO
+  PASS a stopped pump is noticed without any XPC error
+  PASS the hung engine is killed
+  PASS the HAL reconnects to its replacement
+  PASS StartIO
+  PASS the region the hung engine held was not reused
+  PASS on a fresh region: 187 cycles, 23248 frames checked, 0 misplaced
+  PASS on a fresh region: 100.00% of frames arrived in time (0 late, as silence)
+  PASS on a fresh region: slowest GetZeroTimeStamp 0.001 ms
+  PASS on a fresh region: 186 writes forwarded, 100.0% within 1 ms, worst 0.515 ms, queue depth <= 1
+0204: four playback channels, two capture channels
+  PASS the 0204 appears alongside the two stereo models
+  PASS 0204 publishes asymmetric 2-in / 4-out at 48 kHz
+XPC start validation, before touching the transport
+  PASS 3f0a: 48000 Hz / 4 channels / source 0 is refused (output channel count does not match rate)
+  PASS the refusal never starts the transport or its pump
+  PASS 3f0a: 48000 Hz / 2 channels / source 1 is refused (bad headphone source)
+  PASS the refusal never starts the transport or its pump
+  PASS 3f19: 48000 Hz / 2 channels / source 0 is refused (output channel count does not match rate)
+  PASS the refusal never starts the transport or its pump
+  PASS 3f19: 192000 Hz / 4 channels / source 0 is refused (output channel count does not match rate)
+  PASS the refusal never starts the transport or its pump
+  PASS 3f19: 48000 Hz / 4 channels / source 2 is refused (bad headphone source)
+  PASS the refusal never starts the transport or its pump
+  PASS 3f19: 12345 Hz / 4 channels / source 0 is refused (bad parameters)
+  PASS the refusal never starts the transport or its pump
+  PASS 0204 starts at 48000 Hz
+  PASS the transport received Main over XPC and applies Main at 48000 Hz
+  PASS the shared region carries four playback channels and stereo capture
+  PASS 0204 four-output / stereo-input: 375 cycles, 47312 frames checked, 0 misplaced
+  PASS 0204 four-output / stereo-input: 100.00% of frames arrived in time (0 late, as silence)
+  PASS 0204 four-output / stereo-input: slowest GetZeroTimeStamp 0.005 ms
+  PASS 0204 four-output / stereo-input: 375 writes forwarded, 100.0% within 1 ms, worst 0.413 ms, queue depth <= 1
+  PASS auxiliary samples reached the other process with correct gain and frame stride (45872 frames, 0 wrong)
+  PASS 0204 stops
+  PASS select Aux while idle
+  PASS 0204 starts at 96000 Hz
+  PASS the transport received Aux over XPC and applies Aux at 96000 Hz
+  PASS the shared region carries four playback channels and stereo capture
+  PASS 0204 four-output / stereo-input: 93 cycles, 45728 frames checked, 0 misplaced
+  PASS 0204 four-output / stereo-input: 100.00% of frames arrived in time (0 late, as silence)
+  PASS 0204 four-output / stereo-input: slowest GetZeroTimeStamp 0.004 ms
+  PASS 0204 four-output / stereo-input: 92 writes forwarded, 100.0% within 1 ms, worst 0.398 ms, queue depth <= 1
+  PASS auxiliary samples reached the other process with correct gain and frame stride (42240 frames, 0 wrong)
+  PASS 0204 stops
+  PASS 192 kHz withdraws the auxiliary pair and keeps stereo capture
+  PASS 0204 stereo high-rate session starts
+  PASS the transport received Aux over XPC and applies Main at 192000 Hz
+  PASS 0204 stereo at 192 kHz: 112 cycles, 54592 frames checked, 0 misplaced
+  PASS 0204 stereo at 192 kHz: 100.00% of frames arrived in time (0 late, as silence)
+  PASS 0204 stereo at 192 kHz: slowest GetZeroTimeStamp 0.002 ms
+  PASS 0204 stereo at 192 kHz: 111 writes forwarded, 100.0% within 1 ms, worst 0.451 ms, queue depth <= 1
+  PASS a new session changes shared playback stride back to two
+  PASS returning to 48 kHz restores four outputs
+  PASS returning to 48 kHz restores the cached Aux choice
+  PASS 0204 starts at 48000 Hz
+  PASS the transport received Aux over XPC and applies Aux at 48000 Hz
+  PASS the shared region carries four playback channels and stereo capture
+  PASS 0204 four-output / stereo-input: 187 cycles, 23248 frames checked, 0 misplaced
+  PASS 0204 four-output / stereo-input: 100.00% of frames arrived in time (0 late, as silence)
+  PASS 0204 four-output / stereo-input: slowest GetZeroTimeStamp 0.007 ms
+  PASS 0204 four-output / stereo-input: 186 writes forwarded, 100.0% within 1 ms, worst 0.424 ms, queue depth <= 1
+  PASS auxiliary samples reached the other process with correct gain and frame stride (21008 frames, 0 wrong)
+  PASS 0204 stops
+0204: stride change after an autonomous transport failure
+  PASS 0204 starts with Aux selected
+  PASS the transport received Aux over XPC and applies Aux at 48000 Hz
+  PASS inject a 0204 transport failure
+  PASS the failure event reaches the HAL after the previous pump has stopped
+  PASS clear the 0204 fault
+  PASS a new stereo session starts after the quad failure
+  PASS the transport received Aux over XPC and applies Main at 192000 Hz
+  PASS 0204 stereo after a failed quad session: 112 cycles, 54592 frames checked, 0 misplaced
+  PASS 0204 stereo after a failed quad session: 100.00% of frames arrived in time (0 late, as silence)
+  PASS 0204 stereo after a failed quad session: slowest GetZeroTimeStamp 0.001 ms
+  PASS 0204 stereo after a failed quad session: 111 writes forwarded, 100.0% within 1 ms, worst 0.466 ms, queue depth <= 1
+  PASS 0204 starts at 48000 Hz
+  PASS the transport received Aux over XPC and applies Aux at 48000 Hz
+  PASS the shared region carries four playback channels and stereo capture
+  PASS 0204 four-output / stereo-input: 187 cycles, 23248 frames checked, 0 misplaced
+  PASS 0204 four-output / stereo-input: 100.00% of frames arrived in time (0 late, as silence)
+  PASS 0204 four-output / stereo-input: slowest GetZeroTimeStamp 0.001 ms
+  PASS 0204 four-output / stereo-input: 187 writes forwarded, 100.0% within 1 ms, worst 0.403 ms, queue depth <= 1
+  PASS auxiliary samples reached the other process with correct gain and frame stride (23456 frames, 0 wrong)
+  PASS 0204 stops
+0204: Aux survives an engine replacement
+  PASS the idle test engine acknowledges shutdown
+  PASS a grace timer from an earlier outage cannot withdraw devices during this one
+  PASS the HAL connects to a replacement engine
+  PASS the HAL retains its Aux setting
+  PASS 0204 starts at 48000 Hz
+  PASS the transport received Aux over XPC and applies Aux at 48000 Hz
+  PASS the shared region carries four playback channels and stereo capture
+  PASS 0204 four-output / stereo-input: 187 cycles, 23248 frames checked, 0 misplaced
+  PASS 0204 four-output / stereo-input: 100.00% of frames arrived in time (0 late, as silence)
+  PASS 0204 four-output / stereo-input: slowest GetZeroTimeStamp 0.005 ms
+  PASS 0204 four-output / stereo-input: 186 writes forwarded, 100.0% within 1 ms, worst 0.397 ms, queue depth <= 1
+  PASS auxiliary samples reached the other process with correct gain and frame stride (21344 frames, 0 wrong)
+  PASS 0204 stops
+0204: an unconfirmed stop cannot reuse its shared geometry
+  PASS 0204 starts a quad session
+  PASS a refused stop marks the region unsafe to reuse
+  PASS the old transport still holds that region
+  PASS changing to stereo starts on a fresh region and retires the unconfirmed one
+  PASS the transport received Aux over XPC and applies Main at 192000 Hz
+  PASS 0204 stereo after an unconfirmed stop: 112 cycles, 54592 frames checked, 0 misplaced
+  PASS 0204 stereo after an unconfirmed stop: 100.00% of frames arrived in time (0 late, as silence)
+  PASS 0204 stereo after an unconfirmed stop: slowest GetZeroTimeStamp 0.004 ms
+  PASS 0204 stereo after an unconfirmed stop: 111 writes forwarded, 100.0% within 1 ms, worst 0.504 ms, queue depth <= 1
+Everything unplugged
+  PASS nothing is published
+
+0 failures.
+An engine with another ABI
+  PASS plug-in initializes
+  PASS without waiting on it (28 ms)
+  PASS no device is published
+  PASS the HAL does not consider itself connected
+  PASS a proxy can still be made
+  PASS a start fails
+  PASS at once (0.0 ms)
+  PASS the IO calls return immediately: no clock, silence in
+  PASS statistics read as an idle engine
+
+0 failures.
+No engine at all
+  PASS plug-in initializes
+  PASS without waiting on it (1 ms)
+  PASS no device is published
+  PASS the HAL does not consider itself connected
+  PASS a proxy can still be made
+  PASS a start fails
+  PASS at once (0.0 ms)
+  PASS the IO calls return immediately: no clock, silence in
+  PASS statistics read as an idle engine
+
+0 failures.
+split-engine-test: all phases passed (two real processes; no USB, nothing installed)

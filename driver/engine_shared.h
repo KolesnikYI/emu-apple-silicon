@@ -58,6 +58,7 @@
 
 #include "ring.h"
 #include "usb_engine.h"
+#include "../shared/device.h"
 
 /* The engine's Mach service, and its launchd label. Its own name: nothing
  * else on the machine -- including other drivers' development engines --
@@ -67,7 +68,7 @@
 /* Bumped for any change to the region layout, EmuEngineStats, or the meaning
  * of a control message. A mismatch is refused at hello and at open; nothing is
  * reinterpreted. */
-#define EMU_ENGINE_ABI 2u
+#define EMU_ENGINE_ABI 3u
 
 #define EMU_SHARED_MAGIC UINT64_C(0x31304d4853554d45)   /* "EMUSHM01" */
 
@@ -128,6 +129,7 @@ typedef struct {
     uint32_t abi;
     uint32_t ring_frames;
     uint32_t channels;
+    uint32_t output_channels; /* changed only between sessions, 2 or 4 */
     uint32_t queue_slots;
     uint32_t stats_bytes;
     uint32_t reserved0;
@@ -167,10 +169,10 @@ typedef struct {
 
     /* --- records and PCM -------------------------------------------------- */
     _Alignas(64) EmuWriteRecord queue[EMU_WRITE_QUEUE];
-    /* Interleaved stereo Float32, appended: the frame appended n-th sits at
+    /* Interleaved Float32 at output_channels stride, appended: frame n sits at
      * slot n mod EMU_RING_FRAMES. Valid between pcm_tail and pcm_head.
      * HAL-written. */
-    _Alignas(64) float play[EMU_RING_FRAMES * EMU_RING_CHANNELS];
+    _Alignas(64) float play[EMU_RING_FRAMES * EMU_MAX_OUTPUT_CHANNELS];
     /* Engine-written, HAL-read; the HAL's erase head and its consumed/missing
      * counters are the reader's, as in the one-part build. */
     _Alignas(64) EmuRing capture;
@@ -178,17 +180,29 @@ typedef struct {
 
 /* --- region ---------------------------------------------------------------- */
 
-static inline void emu_shared_init(EmuShared* s, size_t bytes)
+static inline void emu_shared_init_channels(EmuShared* s, size_t bytes, uint32_t channels)
 {
     memset(s, 0, sizeof *s);
     s->magic       = EMU_SHARED_MAGIC;
     s->abi         = EMU_ENGINE_ABI;
     s->ring_frames = EMU_RING_FRAMES;
     s->channels    = EMU_RING_CHANNELS;
+    s->output_channels = channels;
     s->queue_slots = EMU_WRITE_QUEUE;
     s->stats_bytes = (uint32_t)sizeof(EmuEngineStats);
     s->total_bytes = bytes;
     atomic_store_explicit(&s->gain_bits, 0x3f800000u, memory_order_relaxed);   /* 1.0f */
+}
+
+static inline void emu_shared_init(EmuShared* s, size_t bytes)
+{
+    emu_shared_init_channels(s, bytes, 2);
+}
+
+/* Bound every index even if the peer changes its header unexpectedly. */
+static inline uint32_t emu_shared_output_channels(const EmuShared* s)
+{
+    return s->output_channels == 4 ? 4u : 2u;
 }
 
 /* The engine's check before it trusts a mapping it was handed. */
@@ -197,6 +211,7 @@ static inline bool emu_shared_valid(const EmuShared* s, size_t mapped_bytes)
     return s && mapped_bytes >= sizeof *s
         && s->magic == EMU_SHARED_MAGIC && s->abi == EMU_ENGINE_ABI
         && s->ring_frames == EMU_RING_FRAMES && s->channels == EMU_RING_CHANNELS
+        && (s->output_channels == 2 || s->output_channels == 4)
         && s->queue_slots == EMU_WRITE_QUEUE
         && s->stats_bytes == sizeof(EmuEngineStats)
         && s->total_bytes >= sizeof *s && s->total_bytes <= mapped_bytes;
@@ -229,13 +244,14 @@ static inline void emu_shared_write(EmuShared* s, const float* frames, uint32_t 
     }
 
     uint32_t slot  = (uint32_t)(pcm_head & EMU_RING_MASK);
+    uint32_t channels = emu_shared_output_channels(s);
     uint32_t first = EMU_RING_FRAMES - slot;
     if (first > count) first = count;
-    memcpy(&s->play[(size_t)slot * EMU_RING_CHANNELS], frames,
-           (size_t)first * EMU_RING_CHANNELS * sizeof(float));
+    memcpy(&s->play[(size_t)slot * channels], frames,
+           (size_t)first * channels * sizeof(float));
     if (first < count) {
-        memcpy(&s->play[0], frames + (size_t)first * EMU_RING_CHANNELS,
-               (size_t)(count - first) * EMU_RING_CHANNELS * sizeof(float));
+        memcpy(&s->play[0], frames + (size_t)first * channels,
+               (size_t)(count - first) * channels * sizeof(float));
     }
 
     EmuWriteRecord* r = &s->queue[head & EMU_WRITE_QUEUE_MASK];

@@ -1,0 +1,117 @@
+unit: net.batarelo.EMUTrackerPre.E-MU-84-3F19-07DC0818-08387-8740AT2A
+  driver version    0.2.0 (git 0269500-dirty)
+Silent restart test: device 108, 20 cycles, startup fault off
+01 PASS callbacks=96 written=28672 bound=28672 unmapped=0 startIO=2
+02 PASS callbacks=94 written=28672 bound=28672 unmapped=0 startIO=3
+03 PASS callbacks=94 written=28672 bound=28672 unmapped=0 startIO=4
+04 PASS callbacks=93 written=28672 bound=28672 unmapped=0 startIO=5
+05 PASS callbacks=94 written=28672 bound=28672 unmapped=0 startIO=6
+06 PASS callbacks=94 written=28672 bound=28672 unmapped=0 startIO=7
+07 PASS callbacks=94 written=28672 bound=28672 unmapped=0 startIO=8
+08 PASS callbacks=94 written=28160 bound=28160 unmapped=0 startIO=9
+09 PASS callbacks=94 written=29184 bound=29184 unmapped=0 startIO=10
+10 PASS callbacks=93 written=28672 bound=28672 unmapped=0 startIO=11
+11 PASS callbacks=94 written=28672 bound=28672 unmapped=0 startIO=12
+12 PASS callbacks=94 written=28672 bound=28672 unmapped=0 startIO=13
+13 PASS callbacks=94 written=30720 bound=30720 unmapped=0 startIO=14
+14 PASS callbacks=94 written=28672 bound=28672 unmapped=0 startIO=15
+15 PASS callbacks=94 written=28672 bound=28672 unmapped=0 startIO=16
+16 PASS callbacks=95 written=29184 bound=29184 unmapped=0 startIO=17
+17 PASS callbacks=94 written=28672 bound=28672 unmapped=0 startIO=18
+18 PASS callbacks=94 written=31232 bound=31232 unmapped=0 startIO=19
+19 PASS callbacks=94 written=28672 bound=28672 unmapped=0 startIO=20
+20 PASS callbacks=94 written=28672 bound=28672 unmapped=0 startIO=21
+0 failures out of 20 silent restarts
+  driver version    0.2.0 (git 0269500-dirty)
+Silent restart test: device 108, 20 cycles, startup fault on
+fault injection: startup-stale
+  armed once for the next stream setup; stop playback before starting the test
+01 PASS callbacks=89 written=28672 bound=28672 unmapped=0 startIO=22
+fault injection: startup-stale
+  armed once for the next stream setup; stop playback before starting the test
+02 PASS callbacks=90 written=28672 bound=28672 unmapped=0 startIO=23
+fault injection: startup-stale
+  armed once for the next stream setup; stop playback before starting the test
+03 PASS callbacks=89 written=28672 bound=28672 unmapped=0 startIO=24
+fault injection: startup-stale
+  armed once for the next stream setup; stop playback before starting the test
+04 PASS callbacks=90 written=28672 bound=28672 unmapped=0 startIO=25
+fault injection: startup-stale
+  armed once for the next stream setup; stop playback before starting the test
+05 PASS callbacks=90 written=28672 bound=28672 unmapped=0 startIO=26
+fault injection: startup-stale
+  armed once for the next stream setup; stop playback before starting the test
+06 PASS callbacks=89 written=28672 bound=28672 unmapped=0 startIO=27
+fault injection: startup-stale
+  armed once for the next stream setup; stop playback before starting the test
+07 PASS callbacks=90 written=28672 bound=28672 unmapped=0 startIO=28
+fault injection: startup-stale
+  armed once for the next stream setup; stop playback before starting the test
+08 PASS callbacks=90 written=28672 bound=28672 unmapped=0 startIO=29
+fault injection: startup-stale
+  armed once for the next stream setup; stop playback before starting the test
+09 PASS callbacks=89 written=29184 bound=29184 unmapped=0 startIO=30
+fault injection: startup-stale
+  armed once for the next stream setup; stop playback before starting the test
+10 PASS callbacks=90 written=31232 bound=31232 unmapped=0 startIO=31
+fault injection: startup-stale
+  armed once for the next stream setup; stop playback before starting the test
+11 PASS callbacks=89 written=28672 bound=28672 unmapped=0 startIO=32
+fault injection: startup-stale
+  armed once for the next stream setup; stop playback before starting the test
+12 PASS callbacks=90 written=31232 bound=31232 unmapped=0 startIO=33
+fault injection: startup-stale
+  armed once for the next stream setup; stop playback before starting the test
+13 PASS callbacks=89 written=30720 bound=30720 unmapped=0 startIO=34
+fault injection: startup-stale
+  armed once for the next stream setup; stop playback before starting the test
+14 PASS callbacks=90 written=28672 bound=28672 unmapped=0 startIO=35
+fault injection: startup-stale
+  armed once for the next stream setup; stop playback before starting the test
+15 PASS callbacks=89 written=30720 bound=30720 unmapped=0 startIO=36
+fault injection: startup-stale
+  armed once for the next stream setup; stop playback before starting the test
+16 PASS callbacks=89 written=28672 bound=28672 unmapped=0 startIO=37
+fault injection: startup-stale
+  armed once for the next stream setup; stop playback before starting the test
+17 PASS callbacks=90 written=29184 bound=29184 unmapped=0 startIO=38
+fault injection: startup-stale
+  armed once for the next stream setup; stop playback before starting the test
+18 PASS callbacks=90 written=30720 bound=30720 unmapped=0 startIO=39
+fault injection: startup-stale
+  armed once for the next stream setup; stop playback before starting the test
+19 PASS callbacks=89 written=28672 bound=28672 unmapped=0 startIO=40
+fault injection: startup-stale
+  armed once for the next stream setup; stop playback before starting the test
+20 PASS callbacks=89 written=29184 bound=29184 unmapped=0 startIO=41
+0 failures out of 20 silent restarts
+unit: net.batarelo.EMUTrackerPre.E-MU-84-3F19-07DC0818-08387-8740AT2A
+  streaming net.batarelo.EMUTrackerPre.E-MU-84-3F19-07DC0818-08387-8740AT2A 48000 Hz 512 frames
+Preconditions
+  [32mPASS[0m  engine is streaming                engineStreaming = 1
+  [32mPASS[0m  device is alive                    engineAlive = 1
+  [32mPASS[0m  no recoveries yet                  recoveries = 0
+  [32mPASS[0m  audio is reaching the device       framesBound +83968, unmapped +0
+
+1. Transient fault: the stream should rebuild itself
+  [32mPASS[0m  rebuilt at least once              recoveries = 1
+  [32mPASS[0m  streaming again                    engineStreaming = 1
+  [32mPASS[0m  still alive                        engineAlive = 1
+  [32mPASS[0m  audio is flowing again             framesBound +81920, unmapped +0
+
+2. Persistent fault: the engine should give up and say so
+  [32mPASS[0m  not streaming                      engineStreaming = 0
+  [32mPASS[0m  marked NOT alive                   engineAlive = 0
+  [32mPASS[0m  rebuilds were attempted            recoveryFailures = 7
+
+3. Clearing the fault should bring the device back
+  [32mPASS[0m  alive again                        engineAlive = 1
+
+4. A stream opened again should play
+  streaming net.batarelo.EMUTrackerPre.E-MU-84-3F19-07DC0818-08387-8740AT2A 48000 Hz 512 frames
+  [32mPASS[0m  streaming                          engineStreaming = 1
+  [32mPASS[0m  audio is reaching the device       framesBound +86528, unmapped +0
+  [32mPASS[0m  transport idle afterwards          engineStreaming = 0
+  [32mPASS[0m  no client left behind              ioClients = 0
+
+all checks passed.

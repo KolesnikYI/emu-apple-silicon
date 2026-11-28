@@ -1,0 +1,87 @@
+device found: AudioObjectID 108
+
+  driver version    0.2.0 (git 0269500-dirty)
+  name              E-MU 0204 USB
+  input channels    2
+  output channels   2
+  sample rate       96000 Hz
+  input mode        on -> capture on
+  IO running        no
+  alive             1
+  transport         usb 
+  safety offset in  480 frames
+  safety offset out 384 frames
+  latency in        256 frames
+  latency out       218 frames
+  output volume     1.000  (0.0 dB)
+  output mute       off
+
+  deadFrames         0
+  feedbackPackets    67
+  tsResets           0
+  framesDropped      630272
+  scheduleRequests   48
+  framesUnpublished  3584
+  anchorUpdates      386
+  outputUnderruns    0
+  framesPlayed       202947
+  counterResets      1
+  foreignStops       0
+  framesRefused      0
+  recoveries         0
+  startersRemoved    0
+  unmappedAhead      0
+  usbErrors          0
+  faultInjected      0
+  engineStreaming    1
+  unfilledPlayback   0
+  framesToOutput     832512
+  inputUnderruns     0
+  framesBound        202240
+  feedbackQ16        6291456
+  tsFallbacks        0
+  clientAdds         273
+  recoveryFailures   0
+  scheduleClamped    0
+  engineRunning      1
+  lastStopClient     1084
+  frameDeficit       0
+  framesCaptured     202947
+  framesSubmitted    11395328
+  inputEnabled       1
+  inputOverruns      0
+  registeredClients  36
+  sessionsReaped     0
+  framesQueued       0
+  feedbackSilent     2047
+  feedbackStarved    98
+  inputDepth         707
+  safetyOffsetUS     4000
+  writeLeadMax       1757
+  ioCycles           15530
+  feedbackErrors     0
+  engineAlive        1
+  lastStartClient    1124
+  unmappedFrames     0
+  feedbackRejected   0
+  startIOCalls       48
+  stopIOCalls        47
+  anchorJitterNs     2166
+  feedbackMinQ16     6291456
+  feedbackOverflows  0
+  feedbackMaxQ16     6291456
+  feedbackNominalQ16 6291456
+  ioClients          1
+  bindRaces          0
+  anchorJitterMaxNs  211998583
+  clientRemoves      237
+  clockSourceIsHost  0
+  feedbackChanges    0
+  framesUnreconciled 0
+  shortPlayback      0
+  resyncs            0
+  staleStops         0
+  outputLead         1181
+  emptyCapture       0
+
+  available rates   44100 48000 88200 96000 176400 192000 

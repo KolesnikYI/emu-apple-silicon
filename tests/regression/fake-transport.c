@@ -8,8 +8,8 @@
  *     at a time, with the 44.1 kHz family's uneven packets (44, 44, ... 45);
  *   - anchors sample 0 a few milliseconds after start, as the real schedule
  *     does, and republishes (frames, host time) every two milliseconds;
- *   - loops playback straight back into capture with no latency: the frame
- *     transmitted at sample time N is captured at sample time N. So a client
+ *   - loops the first playback pair back into stereo capture with no latency:
+ *     the frame transmitted at sample time N is captured at sample time N. So a client
  *     that reads back what it wrote, at the index it wrote it, has checked
  *     sample placement across the whole boundary;
  *   - goes through the production 24-bit packing in both directions;
@@ -31,17 +31,23 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <xpc/xpc.h>
 
 #include "../../driver/usb_engine.h"
 #include "../../driver/ring.h"
 #include "../../shared/usb_util.h"
 
 #define START_LEAD_MS 4
-#define BYTES_PER_FRAME 6
+#define CAPTURE_BYTES_PER_FRAME (EMU_RING_CHANNELS * 3u)
+#define MAX_PLAYBACK_BYTES_PER_FRAME (EMU_MAX_OUTPUT_CHANNELS * 3u)
 
 struct Engine {
     uint16_t product;
     uint64_t location;
+    uint32_t output_channels;
+    uint32_t headphone_source;
+    uint32_t effective_headphone_source;
+    uint64_t starts;
     EmuRing* ring;
     EmuRing  own_ring;
 
@@ -58,7 +64,8 @@ struct Engine {
     void*  failed_context;
 
     /* Playback as the device will see it: packed, indexed by frame. */
-    uint8_t          store[EMU_RING_FRAMES * BYTES_PER_FRAME];
+    uint8_t          store[EMU_RING_FRAMES * MAX_PLAYBACK_BYTES_PER_FRAME];
+    _Atomic uint64_t quad_checked, quad_errors;
     _Atomic uint64_t frontier;          /* first frame the writer has not reached */
     _Atomic uint64_t played;
     _Atomic uint32_t books_seq;
@@ -163,6 +170,11 @@ static void publish(EmuEngine* e, uint64_t frames, uint64_t host)
     os_unfair_lock_unlock(&e->tl_lock);
 }
 
+static uint32_t packed_u24(const uint8_t* p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16);
+}
+
 /* The real transport thread is real-time; an ordinary one in a background
  * daemon has its timers coalesced by milliseconds, and the device would then
  * be late in a way no device is. */
@@ -186,7 +198,9 @@ static void* device_thread(void* arg)
     uint64_t t0 = e->tl_host;                   /* bus time of sample 0 */
     uint64_t played = 0;
     uint32_t acc = 0;
-    static const uint8_t kSilence[64 * BYTES_PER_FRAME];
+    uint32_t bytes_per_frame = e->output_channels * 3u;
+    static const uint8_t kSilence[64 * MAX_PLAYBACK_BYTES_PER_FRAME];
+    uint8_t capture[64 * CAPTURE_BYTES_PER_FRAME];
 
     for (uint64_t ms = 1; !atomic_load(&e->stop); ms++) {
         mach_wait_until(t0 + ms * ms_ticks());
@@ -204,11 +218,28 @@ static void* device_thread(void* arg)
             uint32_t run = n - done;
             if (run > EMU_RING_FRAMES - slot) run = EMU_RING_FRAMES - slot;
             if (run > 64) run = 64;
-            uint8_t* packet = &e->store[(size_t)slot * BYTES_PER_FRAME];
-            if (e->with_input) emu_ring_write_s24(e->ring, frame, packet, run);
+            uint8_t* packet = &e->store[(size_t)slot * bytes_per_frame];
+            for (uint32_t i = 0; i < run; i++) {
+                const uint8_t* f = packet + (size_t)i * bytes_per_frame;
+                memcpy(capture + (size_t)i * CAPTURE_BYTES_PER_FRAME, f, CAPTURE_BYTES_PER_FRAME);
+                if (e->output_channels == 4) {
+                    /* Quad test patterns send channels 3/4 as the negative
+                     * of 1/2. Check the packed samples actually transmitted,
+                     * independently of the two channels returned to capture.
+                     * Initial/unwritten silence is not evidence of delivery. */
+                    uint32_t a = packed_u24(f), b = packed_u24(f + 3);
+                    uint32_t c = packed_u24(f + 6), d = packed_u24(f + 9);
+                    if (a || b || c || d) {
+                        atomic_fetch_add(&e->quad_checked, 1);
+                        if (((a + c) & 0xffffffu) || ((b + d) & 0xffffffu))
+                            atomic_fetch_add(&e->quad_errors, 1);
+                    }
+                }
+            }
+            if (e->with_input) emu_ring_write_s24(e->ring, frame, capture, run);
             /* Transmitted: what goes out the next time round is silence
              * unless someone writes it again. */
-            memcpy(packet, kSilence, (size_t)run * BYTES_PER_FRAME);
+            memcpy(packet, kSilence, (size_t)run * bytes_per_frame);
             done += run;
         }
         if (frontier != 0 && played + n > frontier) {
@@ -255,6 +286,26 @@ bool emu_engine_set_input_ring(EmuEngine* e, struct EmuRing* ring)
     return true;
 }
 
+bool emu_engine_set_headphone_source(EmuEngine* e, uint32_t source)
+{
+    if (!e || source > 1 || (e->product != 0x3f19 && source != 0) ||
+        atomic_load(&e->running)) return false;
+    e->headphone_source = source;
+    return true;
+}
+
+/* Called on the service's unit queue. The routing fields are changed only
+ * there, between sessions, just as in the real transport. */
+void emu_engine_test_describe(EmuEngine* e, xpc_object_t reply)
+{
+    xpc_dictionary_set_uint64(reply, "starts", e->starts);
+    xpc_dictionary_set_uint64(reply, "rate", e->rate);
+    xpc_dictionary_set_uint64(reply, "output_channels", e->output_channels);
+    xpc_dictionary_set_uint64(reply, "headphone_source", e->headphone_source);
+    xpc_dictionary_set_uint64(reply, "effective_headphone_source", e->effective_headphone_source);
+    xpc_dictionary_set_bool(reply, "running", atomic_load(&e->running));
+}
+
 void emu_engine_set_failure_handler(EmuEngine* e, void (*handler)(void*), void* context)
 {
     e->failed = handler;
@@ -272,11 +323,15 @@ bool emu_engine_start(EmuEngine* e, uint32_t sample_rate, uint32_t output_safety
     atomic_compare_exchange_strong(&e->fault, &expected, EMU_FAULT_NONE);
 
     e->rate = sample_rate;
+    e->output_channels = emu_output_channels(e->product, sample_rate);
+    e->effective_headphone_source = sample_rate > 96000 ? 0 : e->headphone_source;
     e->with_input = with_input;
     memset(e->store, 0, sizeof e->store);
     emu_ring_reset(e->ring);
     atomic_store(&e->frontier, 0);
     atomic_store(&e->played, 0);
+    atomic_store(&e->quad_checked, 0);
+    atomic_store(&e->quad_errors, 0);
     atomic_store(&e->bound, 0);
     atomic_store(&e->offered, 0);
     atomic_store(&e->ahead, 0);
@@ -297,6 +352,7 @@ bool emu_engine_start(EmuEngine* e, uint32_t sample_rate, uint32_t output_safety
         return false;
     }
     e->joinable = true;
+    e->starts++;
     return true;
 }
 
@@ -356,8 +412,9 @@ void emu_engine_write_output(EmuEngine* e, const float* frames, uint32_t count, 
         uint64_t frame = sample_pos + i;
         if (frame < played) { atomic_fetch_add(&e->late, 1); continue; }
         if (frame - played >= EMU_RING_FRAMES) { atomic_fetch_add(&e->ahead, 1); continue; }
-        emu_pack_s24(&e->store[(size_t)(frame & EMU_RING_MASK) * BYTES_PER_FRAME],
-                     frames + (size_t)i * 2, 1, gain);
+        uint8_t* dst = &e->store[(size_t)(frame & EMU_RING_MASK) * e->output_channels * 3u];
+        for (uint32_t ch = 0; ch < e->output_channels; ch++)
+            emu_pack_sample_s24(dst + ch * 3u, frames[(size_t)i * e->output_channels + ch] * gain);
         atomic_fetch_add(&e->bound, 1);
     }
     if (sample_pos + count > atomic_load(&e->frontier)) atomic_store(&e->frontier, sample_pos + count);
@@ -392,6 +449,12 @@ void emu_engine_stats(EmuEngine* e, EmuEngineStats* stats)
     stats->engine_streaming = atomic_load(&e->running) ? 1u : 0u;
     stats->fault_mode       = atomic_load(&e->fault);
     stats->schedule_requests = 81;
+    /* This pretend transport has no USB feedback endpoint. These two existing
+     * diagnostic fields are a test-only seam for packed auxiliary delivery:
+     * feedbackPackets = non-silent quad frames checked, feedbackErrors = bad
+     * channel 3/4 patterns. No production diagnostic meaning is changed. */
+    stats->feedback_packets = atomic_load(&e->quad_checked);
+    stats->feedback_errors = atomic_load(&e->quad_errors);
 }
 
 void emu_engine_reset_counters(EmuEngine* e)
@@ -409,6 +472,8 @@ void emu_engine_reset_counters(EmuEngine* e)
     atomic_store(&e->write_lead_max, 0);
     atomic_store(&e->ring->missing, 0);
     atomic_store(&e->ring->discarded, 0);
+    atomic_store(&e->quad_checked, 0);
+    atomic_store(&e->quad_errors, 0);
 }
 
 void emu_engine_inject_fault(EmuEngine* e, EmuFaultMode mode)

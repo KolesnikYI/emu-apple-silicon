@@ -122,7 +122,8 @@ static bool device_open(UsbDevice dev)
     return false;
 }
 
-static IOReturn control_transfer(UsbDevice dev, const EmuControlSetup* setup, void* data)
+static IOReturn control_transfer_counted(UsbDevice dev, const EmuControlSetup* setup,
+                                        void* data, uint32_t* transferred)
 {
     IOUSBDevRequestTO req;
     memset(&req, 0, sizeof req);
@@ -135,7 +136,14 @@ static IOReturn control_transfer(UsbDevice dev, const EmuControlSetup* setup, vo
     req.noDataTimeout    = CONTROL_TIMEOUT_MS;
     req.completionTimeout = CONTROL_TIMEOUT_MS;
 
-    return (*dev)->DeviceRequestTO(dev, &req);
+    IOReturn kr = (*dev)->DeviceRequestTO(dev, &req);
+    if (transferred) *transferred = req.wLenDone;
+    return kr;
+}
+
+static IOReturn control_transfer(UsbDevice dev, const EmuControlSetup* setup, void* data)
+{
+    return control_transfer_counted(dev, setup, data, NULL);
 }
 
 /* -------------------------------------------------------------- milestone 1 */
@@ -352,6 +360,134 @@ static int cmd_clock_get(UsbDevice dev)
 
     (*dev)->USBDeviceClose(dev);
     return 0;
+}
+
+/* The Linux 0204 mixer quirk establishes SET_CUR on e303 selector 4, with
+ * [01,01] for main 1/2 or [01,02] for aux 3/4. Its GET returns a cached value.
+ * Probe GET_CUR cautiously: require a complete, known response before writing
+ * and use a second real read to verify the write rather than cache the request.
+ * Source: https://github.com/torvalds/linux/blob/master/sound/usb/mixer_quirks.c
+ */
+static const char* headphone_source_name(int source)
+{
+    return source == EMU_0204_HEADPHONES_MAIN ? "main (1/2)" : "aux (3/4)";
+}
+
+static int read_0204_headphone_source(UsbDevice dev, uint8_t unit, uint8_t interface)
+{
+    EmuControlSetup setup;
+    if (emu_setup_get_0204_headphone_source(unit, interface, &setup) != 0) return -1;
+
+    uint8_t payload[2] = {0xff, 0xff};
+    uint32_t transferred = 0;
+    IOReturn kr = control_transfer_counted(dev, &setup, payload, &transferred);
+    if (kr != kIOReturnSuccess) {
+        fprintf(stderr, "error: GET_CUR headphone source failed: 0x%08x; "
+                        "USB read-back support is not assumed\n", kr);
+        return -1;
+    }
+
+    int source = emu_0204_headphone_source_decode(payload, transferred);
+    if (source < 0) {
+        fprintf(stderr, "error: unknown headphone source response: "
+                        "%u bytes, buffer %02x %02x; refusing to guess\n",
+                transferred, payload[0], payload[1]);
+        return -1;
+    }
+    return source;
+}
+
+static bool write_0204_headphone_source(UsbDevice dev, uint8_t unit, uint8_t interface,
+                                       uint8_t source, uint32_t rate)
+{
+    EmuControlSetup setup;
+    uint8_t payload[2];
+    if (emu_setup_set_0204_headphone_source(unit, interface, &setup) != 0 ||
+        emu_0204_headphone_source_encode(source, rate, payload) != 0) return false;
+
+    IOReturn kr = control_transfer(dev, &setup, payload);
+    if (kr != kIOReturnSuccess) {
+        fprintf(stderr, "error: SET_CUR headphone source failed: 0x%08x\n", kr);
+        return false;
+    }
+    return true;
+}
+
+static int cmd_headphones(UsbDevice dev, int want_source)
+{
+    if (!gDevice || gDevice->product_id != 0x3f19) {
+        fprintf(stderr, "error: headphone source control is defined only for "
+                        "E-MU 0204 USB (041e:3f19)\n");
+        return 1;
+    }
+
+    EmuDeviceModel model;
+    if (!read_model(dev, &model, NULL, NULL)) return 1;
+    const EmuExtensionUnit* source_unit = NULL;
+    for (uint8_t i = 0; i < model.num_extension_units; i++) {
+        const EmuExtensionUnit* xu = &model.extension_units[i];
+        if (xu->extension_code != EMU_XU_DIGITAL_IO_STATUS) continue;
+        if (source_unit) {
+            fprintf(stderr, "error: ambiguous digital I/O status units\n");
+            return 1;
+        }
+        source_unit = xu;
+    }
+    if (!source_unit || !(source_unit->controls &
+                         (1u << (EMU_SELECTOR_0204_HEADPHONE_SOURCE - 1)))) {
+        fprintf(stderr, "error: 0204 descriptors do not expose the "
+                        "headphone source control on e303\n");
+        return 1;
+    }
+
+    if (!device_open(dev)) return 1;
+    int rc = 1;
+    int original = read_0204_headphone_source(dev, source_unit->unit_id,
+                                             model.control_interface);
+    if (original < 0) goto done;
+    printf("headphone source: %s (unit %u, interface %u)\n",
+           headphone_source_name(original), source_unit->unit_id, model.control_interface);
+    if (want_source < 0) { rc = 0; goto done; }
+
+    const EmuExtensionUnit* clock = find_clock_unit(&model);
+    if (!clock) goto done;
+    int rate_code = read_rate_code(dev, clock->unit_id, model.control_interface);
+    uint32_t rate = rate_code < 0 ? 0 : emu_rate_code_to_hz((uint8_t)rate_code);
+    uint8_t payload[2];
+    if (emu_0204_headphone_source_encode((uint8_t)want_source, rate, payload) != 0) {
+        fprintf(stderr, "error: refusing headphone source %s at %u Hz; "
+                        "a known rate is required and aux is limited to 96 kHz\n",
+                headphone_source_name(want_source), rate);
+        goto done;
+    }
+    if (original == want_source) {
+        printf("already selected; no write needed\n");
+        rc = 0;
+        goto done;
+    }
+
+    if (!write_0204_headphone_source(dev, source_unit->unit_id, model.control_interface,
+                                    (uint8_t)want_source, rate)) goto done;
+    int got = read_0204_headphone_source(dev, source_unit->unit_id, model.control_interface);
+    if (got == want_source) {
+        printf("headphone source: %s, verified by GET_CUR\n", headphone_source_name(got));
+        rc = 0;
+        goto done;
+    }
+
+    fprintf(stderr, "error: requested headphone source did not verify; "
+                    "attempting to restore %s\n", headphone_source_name(original));
+    if (write_0204_headphone_source(dev, source_unit->unit_id, model.control_interface,
+                                   (uint8_t)original, rate) &&
+        read_0204_headphone_source(dev, source_unit->unit_id, model.control_interface) == original) {
+        fprintf(stderr, "original headphone source restored\n");
+    } else {
+        fprintf(stderr, "error: could not verify restoration of the original source\n");
+    }
+
+done:
+    (*dev)->USBDeviceClose(dev);
+    return rc;
 }
 
 /*
@@ -652,6 +788,8 @@ static void usage(void)
         "  clock                read the active sample rate         (read-only)\n"
         "  reset                re-enumerate the device (software replug)\n"
         "  clock-support        query which rates the device claims  (read-only)\n"
+        "  headphones [main|aux] read 0204 headphone source; optional source write\n"
+        "                       main = 1/2, aux = 3/4 (up to 96 kHz); verifies read-back\n"
         "  clock-sweep          set and verify every supported rate (WRITES to device)\n"
         "  clock-set <hz>       set one rate and verify it          (WRITES to device)\n"
         "  capture <hz> [ms] [trace.csv]\n"
@@ -685,7 +823,8 @@ static void usage(void)
         "                       intermittent failures               (WRITES to device)\n"
         "\n"
         "Read-only by default. The writing commands restore the original rate\n"
-        "when they finish.\n");
+        "when they finish. A headphone write keeps the selected source.\n"
+        "Stop audio on the target device before raw control experiments.\n");
 }
 
 int main(int argc, char** argv)
@@ -717,6 +856,12 @@ int main(int argc, char** argv)
         rc = cmd_reset(dev);
     } else if (strcmp(cmd, "clock-support") == 0) {
         rc = cmd_clock_support(dev);
+    } else if (strcmp(cmd, "headphones") == 0) {
+        int source = -1;
+        if (argc == 3 && strcmp(argv[2], "main") == 0) source = EMU_0204_HEADPHONES_MAIN;
+        else if (argc == 3 && strcmp(argv[2], "aux") == 0) source = EMU_0204_HEADPHONES_AUX;
+        if (argc > 3 || (argc == 3 && source < 0)) { usage(); rc = 2; }
+        else rc = cmd_headphones(dev, source);
     } else if (strcmp(cmd, "clock-sweep") == 0) {
         rc = cmd_clock_sweep(dev, -1);
     } else if (strcmp(cmd, "capture") == 0) {

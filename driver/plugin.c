@@ -203,6 +203,7 @@ enum {
      * Read once per StartIO; changing it under a running stream restarts the
      * stream. */
     kEMUProperty_InputMode = 'emuI',
+    kEMUProperty_HeadphoneSource = 'emuH',
     /* Settable, testing only. Injects a transport fault so the recovery path
      * can be exercised without unplugging anything: "transient" should be
      * rebuilt through, "persistent" should exhaust the retry budget and take
@@ -313,6 +314,7 @@ struct Device {
     Boolean inputActive;
     Boolean outputActive;
     InputMode inputMode;
+    UInt32 headphoneSource;
     Float64 policyRate;
     ClockSource clockSource;
     Float32 volumeScalar;
@@ -546,18 +548,21 @@ static void push_gain_to_engine(Device* dev)
     emu_engine_set_output_gain(dev->engine, dev->muted ? 0.0f : volume_scalar_to_gain(dev->volumeScalar));
 }
 
-static void fill_stream_format(Device* dev, AudioStreamBasicDescription* format)
+static void fill_stream_format(Device* dev, DeviceRole role, Float64 rate,
+                               AudioStreamBasicDescription* format)
 {
+    UInt32 channels = role == kRole_StreamInput ? CHANNELS
+                       : emu_output_channels(dev->unitProductID, (uint32_t)rate);
     memset(format, 0, sizeof(*format));
-    format->mSampleRate       = dev->sampleRate;
+    format->mSampleRate       = rate;
     format->mFormatID         = kAudioFormatLinearPCM;
     format->mFormatFlags      = kAudioFormatFlagIsFloat
                               | kAudioFormatFlagsNativeEndian
                               | kAudioFormatFlagIsPacked;
-    format->mBytesPerPacket   = BYTES_PER_FRAME;
+    format->mBytesPerPacket   = channels * BYTES_PER_CHANNEL;
     format->mFramesPerPacket  = 1;
-    format->mBytesPerFrame    = BYTES_PER_FRAME;
-    format->mChannelsPerFrame = CHANNELS;
+    format->mBytesPerFrame    = channels * BYTES_PER_CHANNEL;
+    format->mChannelsPerFrame = channels;
     format->mBitsPerChannel   = BYTES_PER_CHANNEL * 8;
 }
 
@@ -690,6 +695,7 @@ static void device_adopt(Device* dev, unsigned index, const EmuUnit* unit)
     dev->inputActive    = true;
     dev->outputActive   = true;
     dev->inputMode      = kInputMode_On;
+    dev->headphoneSource = 0;
     dev->clockSource    = kClockSource_Device;
     dev->volumeScalar   = 1.0f;
     dev->muted          = false;
@@ -998,12 +1004,20 @@ static OSStatus PerformDeviceConfigurationChange(AudioServerPlugInDriverRef d,
     pthread_mutex_lock(device_lifecycle(dev));
     pthread_mutex_lock(&gStateMutex);
     Boolean was = input_wanted_locked(dev);
+    UInt32 oldChannels = emu_output_channels(dev->unitProductID, (uint32_t)dev->sampleRate);
+    /* emuH reports the effective route; the saved Aux choice survives high rates. */
+    Boolean wasAux = dev->unitProductID == 0x3f19 && dev->sampleRate <= 96000
+                     && dev->headphoneSource == 1;
     dev->sampleRate = rate;
     dev->policyRate = rate;   /* for a change the HAL originated, not our setter */
     dev->anchorHostTime = 0;   /* the timeline restarts with the rate */
     dev->periodCount = 0;
     dev->timelineSeed++;
     Boolean now = input_wanted_locked(dev);
+    Boolean channelsChanged = oldChannels != emu_output_channels(dev->unitProductID, (uint32_t)rate);
+    Boolean nowAux = dev->unitProductID == 0x3f19 && rate <= 96000
+                     && dev->headphoneSource == 1;
+    Boolean headphoneChanged = wasAux != nowAux;
     pthread_mutex_unlock(&gStateMutex);
     pthread_mutex_unlock(device_lifecycle(dev));
 
@@ -1011,6 +1025,24 @@ static OSStatus PerformDeviceConfigurationChange(AudioServerPlugInDriverRef d,
      * changes whether the input stream is running. Nothing re-queries a stream
      * on its own. */
     if (was != now) notify_input_visibility_changed();
+
+    if (channelsChanged && gHost) {
+        AudioObjectPropertyAddress formats[] = {
+            { kAudioStreamPropertyVirtualFormat, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain },
+            { kAudioStreamPropertyPhysicalFormat, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain },
+        };
+        gHost->PropertiesChanged(gHost, device_object(dev, kRole_StreamOutput), 2, formats);
+        AudioObjectPropertyAddress streams = {
+            kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain
+        };
+        gHost->PropertiesChanged(gHost, device_object(dev, kRole_Device), 1, &streams);
+    }
+    if (headphoneChanged && gHost) {
+        AudioObjectPropertyAddress source = {
+            kEMUProperty_HeadphoneSource, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain
+        };
+        gHost->PropertiesChanged(gHost, device_object(dev, kRole_Device), 1, &source);
+    }
 
     EMU_LOG("sample rate changed to %{public}.0f Hz, capture %{public}s",
             rate, now ? "on" : "off");
@@ -1118,6 +1150,8 @@ static Boolean HasProperty(AudioServerPlugInDriverRef d, AudioObjectID object,
             }
 
         case kRole_Device:
+            if (address->mSelector == kEMUProperty_HeadphoneSource)
+                return dev && dev->unitProductID == 0x3f19;
             switch (address->mSelector) {
                 case kAudioObjectPropertyBaseClass:
                 case kAudioObjectPropertyClass:
@@ -1243,6 +1277,8 @@ static OSStatus IsPropertySettable(AudioServerPlugInDriverRef d, AudioObjectID o
     if ((dev && role_ == kRole_Device) && address->mSelector == kEMUProperty_SafetyOffset) {
         *settable = true;
     }
+    if (dev && role_ == kRole_Device && dev->unitProductID == 0x3f19 &&
+        address->mSelector == kEMUProperty_HeadphoneSource) *settable = true;
     return kAudioHardwareNoError;
 }
 
@@ -1321,7 +1357,7 @@ static OSStatus GetPropertyDataSize(AudioServerPlugInDriverRef d, AudioObjectID 
             *outSize = sizeof(Float64); return kAudioHardwareNoError;
 
         case kAudioObjectPropertyCustomPropertyInfoList:
-            *outSize = 7 * sizeof(AudioServerPlugInCustomPropertyInfo);
+            *outSize = (7 + (dev && dev->unitProductID == 0x3f19)) * sizeof(AudioServerPlugInCustomPropertyInfo);
             return kAudioHardwareNoError;
 
         case kEMUProperty_Diagnostics:
@@ -1329,6 +1365,7 @@ static OSStatus GetPropertyDataSize(AudioServerPlugInDriverRef d, AudioObjectID 
             *outSize = sizeof(CFPropertyListRef); return kAudioHardwareNoError;
         case kEMUProperty_ClockSource:
         case kEMUProperty_InputMode:
+        case kEMUProperty_HeadphoneSource:
         case kEMUProperty_FaultInject:
         case kEMUProperty_Version:
         case kEMUProperty_ResetCounters:
@@ -1524,6 +1561,12 @@ static OSStatus GetPropertyData(AudioServerPlugInDriverRef d, AudioObjectID obje
                     info[n].mQualifierDataType = kAudioServerPlugInCustomPropertyDataTypeNone;
                     n++;
                 }
+                if (dev->unitProductID == 0x3f19 && n < capacity) {
+                    info[n].mSelector = kEMUProperty_HeadphoneSource;
+                    info[n].mPropertyDataType = kAudioServerPlugInCustomPropertyDataTypeCFString;
+                    info[n].mQualifierDataType = kAudioServerPlugInCustomPropertyDataTypeNone;
+                    n++;
+                }
                 *outSize = n * sizeof(AudioServerPlugInCustomPropertyInfo);
                 return kAudioHardwareNoError;
             }
@@ -1560,6 +1603,17 @@ static OSStatus GetPropertyData(AudioServerPlugInDriverRef d, AudioObjectID obje
                 pthread_mutex_unlock(&gStateMutex);
                 *(CFStringRef*)outData = (source == kClockSource_Host)
                     ? CFSTR("host") : CFSTR("device");
+                *outSize = sizeof(CFStringRef);
+                return kAudioHardwareNoError;
+            }
+
+            case kEMUProperty_HeadphoneSource: {
+                if (dev->unitProductID != 0x3f19) return kAudioHardwareUnknownPropertyError;
+                if (dataSize < sizeof(CFStringRef)) return kAudioHardwareBadPropertySizeError;
+                pthread_mutex_lock(&gStateMutex);
+                bool aux = dev->sampleRate <= 96000 && dev->headphoneSource == 1;
+                pthread_mutex_unlock(&gStateMutex);
+                *(CFStringRef*)outData = aux ? CFSTR("aux") : CFSTR("main");
                 *outSize = sizeof(CFStringRef);
                 return kAudioHardwareNoError;
             }
@@ -1831,7 +1885,7 @@ static OSStatus GetPropertyData(AudioServerPlugInDriverRef d, AudioObjectID obje
                 if (dataSize < sizeof(AudioStreamBasicDescription)) {
                     return kAudioHardwareBadPropertySizeError;
                 }
-                fill_stream_format(dev, (AudioStreamBasicDescription*)outData);
+                fill_stream_format(dev, role_, dev->sampleRate, (AudioStreamBasicDescription*)outData);
                 *outSize = sizeof(AudioStreamBasicDescription);
                 return kAudioHardwareNoError;
             }
@@ -1842,8 +1896,7 @@ static OSStatus GetPropertyData(AudioServerPlugInDriverRef d, AudioObjectID obje
                 UInt32 capacity = dataSize / sizeof(AudioStreamRangedDescription);
                 UInt32 n = 0;
                 for (size_t i = 0; i < NUM_RATES && n < capacity; i++, n++) {
-                    fill_stream_format(dev, &formats[n].mFormat);
-                    formats[n].mFormat.mSampleRate = kSupportedRates[i];
+                    fill_stream_format(dev, role_, kSupportedRates[i], &formats[n].mFormat);
                     formats[n].mSampleRateRange.mMinimum = kSupportedRates[i];
                     formats[n].mSampleRateRange.mMaximum = kSupportedRates[i];
                 }
@@ -2108,6 +2161,27 @@ static OSStatus SetPropertyData(AudioServerPlugInDriverRef d, AudioObjectID obje
         return kAudioHardwareNoError;
     }
 
+    if (dev && role_ == kRole_Device && address->mSelector == kEMUProperty_HeadphoneSource) {
+        if (dev->unitProductID != 0x3f19) return kAudioHardwareUnknownPropertyError;
+        if (dataSize != sizeof(CFStringRef)) return kAudioHardwareBadPropertySizeError;
+        CFStringRef value = *(const CFStringRef*)data;
+        if (!value || CFGetTypeID(value) != CFStringGetTypeID()) return kAudioHardwareIllegalOperationError;
+        UInt32 source;
+        if (CFEqual(value, CFSTR("main"))) source = 0;
+        else if (CFEqual(value, CFSTR("aux"))) source = 1;
+        else return kAudioHardwareIllegalOperationError;
+        pthread_mutex_lock(device_lifecycle(dev));
+        pthread_mutex_lock(&gStateMutex);
+        bool allowed = !io_session(dev) && !emu_engine_running(dev->engine)
+                       && (source == 0 || dev->sampleRate <= 96000);
+        if (allowed) dev->headphoneSource = source;
+        pthread_mutex_unlock(&gStateMutex);
+        pthread_mutex_unlock(device_lifecycle(dev));
+        if (!allowed) return kAudioHardwareIllegalOperationError;
+        if (gHost) gHost->PropertiesChanged(gHost, device_object(dev, kRole_Device), 1, address);
+        return kAudioHardwareNoError;
+    }
+
     if ((dev && role_ == kRole_Device) && address->mSelector == kEMUProperty_InputMode) {
         if (dataSize != sizeof(CFStringRef)) return kAudioHardwareBadPropertySizeError;
         CFStringRef requested = *(const CFStringRef*)data;
@@ -2257,6 +2331,7 @@ static OSStatus StartIO(AudioServerPlugInDriverRef d, AudioObjectID id, UInt32 c
     uint32_t rate   = (uint32_t)dev->sampleRate;
     uint32_t safety = dev->outputSafetyUS;
     bool withInput  = input_wanted_locked(dev);
+    UInt32 headphoneSource = dev->headphoneSource;
     pthread_mutex_unlock(&gStateMutex);
 
     if (needsSession) {
@@ -2271,7 +2346,8 @@ static OSStatus StartIO(AudioServerPlugInDriverRef d, AudioObjectID id, UInt32 c
          * Without gStateMutex: see gLifecycle. The rate and the input choice
          * were read together above and cannot change underneath, because a
          * rate change takes this slot's lifecycle lock too. */
-        if (!emu_engine_start(engine, rate, safety, withInput)) {
+        if (!emu_engine_set_headphone_source(engine, headphoneSource) ||
+            !emu_engine_start(engine, rate, safety, withInput)) {
             pthread_mutex_unlock(device_lifecycle(dev));
             EMU_LOG("IO start failed: USB engine did not come up");
             return kAudioHardwareNotRunningError;

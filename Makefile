@@ -349,11 +349,11 @@ test-rust:
 test-analysis: $(BIN)/hal-loopback
 	@$(BIN)/hal-loopback selftest
 
-test-regression: test-usb-abort test-hal-surface
+test-regression: test-usb-abort test-hal-surface test-loopback-routing
 
 # Build-only entry point for contributors; never installs a driver.
-test-build: $(BIN)/hal-loopback $(BIN)/usb-abort-test $(BIN)/hal-surface-test $(BIN)/hal-restart-test \
-            $(BIN)/hal-stream \
+test-build: $(BIN)/hal-loopback $(BIN)/usb-abort-test $(BIN)/hal-surface-test $(BIN)/loopback-routing-test \
+            $(BIN)/hal-restart-test $(BIN)/hal-stream \
             $(TWO)/test/fake-engine $(TWO)/test/split-engine-test two-part
 
 # Run sequentially even under make -j: both tests use the same installed unit.
@@ -386,7 +386,10 @@ clean:
 test-usb-abort: $(BIN)/usb-abort-test
 	@$(BIN)/usb-abort-test
 
-$(BIN)/usb-abort-test: tests/regression/usb-abort-test.c driver/usb_engine.c driver/usb_engine.h driver/ring.h shared/usb_util.c shared/usb_util.h shared/device.h $(CORE_LIB)
+$(BIN)/usb-abort-test: tests/regression/usb-abort-test.c driver/usb_engine.c driver/usb_engine.h driver/ring.h \
+                      shared/usb_util.c shared/usb_util.h shared/device.h $(CORE_LIB) \
+                      captures/descriptors/0204-usb-config.bin captures/descriptors/0404-usb-config.bin \
+                      captures/descriptors/tracker-pre-config.bin
 	@mkdir -p $(BIN)
 	@clang $(CFLAGS) -Wno-deprecated-declarations -o $@ $< shared/usb_util.c $(CORE_LIB) $(FRAMEWORKS)
 
@@ -413,6 +416,19 @@ $(BIN)/hal-surface-test: tests/regression/hal-surface-test.c driver/plugin.c dri
 	@mkdir -p $(BIN)
 	@clang $(CFLAGS) -o $@ $< -framework CoreAudio -framework CoreFoundation
 
+# The real loopback IO callback with stereo and quad in-memory buffers.
+# No Core Audio stream is opened; the analyser dependencies satisfy the rest
+# of the included tool implementation.
+.PHONY: test-loopback-routing
+test-loopback-routing: $(BIN)/loopback-routing-test
+	@$(BIN)/loopback-routing-test
+
+$(BIN)/loopback-routing-test: tests/regression/loopback-routing-test.c tools/hal-loopback/main.c \
+                              tools/hal-loopback/analysis.c tools/hal-loopback/selftest.c tools/hal-loopback/loopback.h
+	@mkdir -p $(BIN)
+	@clang $(CFLAGS) -o $@ $< tools/hal-loopback/analysis.c tools/hal-loopback/selftest.c \
+	    -framework CoreAudio -framework CoreFoundation
+
 # The two-part driver across a real process boundary: the production plug-in
 # and engine link in one process, the production engine service over a pretend
 # device in another, started by launchd under a throwaway name in the user's
@@ -428,7 +444,7 @@ $(TWO)/test/fake-engine: driver/engine_service.c driver/engine_shared.h driver/u
 	    tests/regression/fake-transport.c -framework CoreFoundation
 
 $(TWO)/test/split-engine-test: tests/regression/split-engine-test.c driver/plugin.c driver/engine_remote.c \
-                               driver/engine_shared.h driver/usb_engine.h driver/ring.h shared/usb_util.h
+                               driver/engine_shared.h driver/usb_engine.h driver/ring.h shared/usb_util.h shared/device.h
 	@mkdir -p $(TWO)/test
 	@clang $(CFLAGS) -DEMU_REMOTE_TEST_SERVICE -o $@ $< -framework CoreAudio -framework CoreFoundation
 

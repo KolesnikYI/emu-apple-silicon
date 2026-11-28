@@ -206,6 +206,10 @@ void     emu_engine_read_input(EmuEngine* engine, float* frames, uint32_t count,
  * device has no hardware master level. */
 void     emu_engine_set_output_gain(EmuEngine* engine, float gain);
 
+/* 0204 headphone routing: 0 mirrors main 1/2, 1 selects independent 3/4.
+ * Configure only while stopped. High-rate stereo always mirrors main. */
+bool     emu_engine_set_headphone_source(EmuEngine* engine, uint32_t source);
+
 /* Frames the device has consumed. Core Audio's timeline anchors to this, so it
  * follows the device's clock rather than the host's. */
 uint64_t emu_engine_frames_played(EmuEngine* engine);

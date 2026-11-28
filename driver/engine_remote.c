@@ -73,6 +73,7 @@ struct Engine {
     _Atomic uint64_t generation;         /* of the running session */
     _Atomic uint32_t fault;
     _Atomic uint32_t gain_bits;
+    _Atomic uint32_t headphone_source;
     _Atomic uint64_t unsent_frames;      /* written by Core Audio with no session to take them */
     void (* _Atomic failed)(void*);
     void* _Atomic failed_context;
@@ -373,6 +374,17 @@ static const char* service_name(void)
     return EMU_ENGINE_SERVICE;
 }
 
+/* gQueue. Expire only the outage that scheduled this callback. A timer from
+ * an earlier connection must not withdraw devices during a later reconnect. */
+static void expire_inventory_on_queue(uint64_t lost_epoch)
+{
+    if (atomic_load(&gEpoch) || gEpochCounter != lost_epoch) return;
+    if (apply_units(NULL)) {
+        RERR("no engine after %d s; withdrawing its devices", INVENTORY_GRACE_S);
+        notify_observer();
+    }
+}
+
 /* gQueue. The engine is gone, or was never there. */
 static void lost_on_queue(xpc_connection_t c, bool had_engine)
 {
@@ -385,14 +397,11 @@ static void lost_on_queue(xpc_connection_t c, bool had_engine)
     for (unsigned i = 0; i < MAX_PROXIES; i++) session_lost(&gProxies[i], "the engine went away");
 
     if (had_engine) {
+        uint64_t lost_epoch = gEpochCounter;
         RLOG("engine gone; keeping its devices for %d s", INVENTORY_GRACE_S);
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, INVENTORY_GRACE_S * (int64_t)NSEC_PER_SEC),
                        gQueue, ^{
-            if (atomic_load(&gEpoch)) return;
-            if (apply_units(NULL)) {
-                RERR("no engine after %d s; withdrawing its devices", INVENTORY_GRACE_S);
-                notify_observer();
-            }
+            expire_inventory_on_queue(lost_epoch);
         });
     }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, RECONNECT_S * (int64_t)NSEC_PER_SEC),
@@ -578,6 +587,7 @@ EmuEngine* emu_engine_create(uint16_t product_id, uint64_t location_id)
     atomic_store(&e->failed_context, NULL);
     atomic_store(&e->fault, EMU_FAULT_NONE);
     atomic_store(&e->gain_bits, 0x3f800000u);
+    atomic_store(&e->headphone_source, 0);
     os_unfair_lock_lock(&e->stats_lock);
     e->have_final = false;
     os_unfair_lock_unlock(&e->stats_lock);
@@ -608,15 +618,36 @@ bool emu_engine_set_input_ring(EmuEngine* e, struct EmuRing* ring)
     return false;       /* the ring is the shared one; there is nothing to choose */
 }
 
+bool emu_engine_set_headphone_source(EmuEngine* e, uint32_t source)
+{
+    if (!e || source > 1 || (e->product != 0x3f19 && source != 0)) return false;
+    pthread_mutex_lock(&e->control);
+    bool ok = !atomic_load(&e->running);
+    if (ok) atomic_store(&e->headphone_source, source);
+    pthread_mutex_unlock(&e->control);
+    return ok;
+}
+
 bool emu_engine_start(EmuEngine* e, uint32_t sample_rate, uint32_t output_safety_us, bool with_input)
 {
     if (!e) return false;
     if (atomic_load(&e->running)) return true;
 
     pthread_mutex_lock(&e->control);
+    /* Another caller may have completed a start while we waited. In
+     * particular, never change the shared stride of that running session. */
+    if (atomic_load(&e->running)) {
+        pthread_mutex_unlock(&e->control);
+        return true;
+    }
     bool ok = ensure_open(e);
     if (ok) {
         EmuShared* shm = atomic_load(&e->shm);
+        /* Stop confirms only after the service joins its pump. A failure
+         * event has the same guarantee; an unconfirmed stop/start instead
+         * taints the region, so ensure_open replaces it before we get here.
+         * Core Audio has quiesced this device's IO before changing formats. */
+        shm->output_channels = emu_output_channels(e->product, sample_rate);
         uint64_t generation = atomic_fetch_add(&shm->generation, 1) + 1;
         atomic_store(&e->with_input, with_input);
 
@@ -625,6 +656,7 @@ bool emu_engine_start(EmuEngine* e, uint32_t sample_rate, uint32_t output_safety
         xpc_dictionary_set_uint64(msg, "rate", sample_rate);
         xpc_dictionary_set_uint64(msg, "safety_us", output_safety_us);
         xpc_dictionary_set_bool(msg, "with_input", with_input);
+        xpc_dictionary_set_uint64(msg, "headphone_source", atomic_load(&e->headphone_source));
         xpc_object_t reply = NULL;
         ReplyStatus status = request(msg, START_WAIT_MS, &reply);
         ok = status == kReplyOK && reply_ok(reply)
@@ -672,7 +704,7 @@ void emu_engine_stop(EmuEngine* e)
         xpc_dictionary_set_uint64(msg, "generation", atomic_load(&e->generation));
         xpc_object_t reply = NULL;
         ReplyStatus status = request(msg, STOP_WAIT_MS, &reply);
-        if (status == kReplyTimeout) {
+        if (status != kReplyOK || !reply_ok(reply)) {
             RERR("engine did not confirm stopping %04x@%08llx", e->product,
                  (unsigned long long)e->location);
             atomic_store(&e->tainted, true);

@@ -1,0 +1,10 @@
+recording 10.0 s from AudioObjectID 108
+
+  frames captured   479744  (9.99 s at 48000 Hz)
+  render errors     0
+  all-zero frames   49  (0.0%)
+  channel 0         peak 0.009228 (-40.7 dBFS), rms 0.000440
+  channel 1         peak 0.431224 (-7.3 dBFS), rms 0.054929
+
+  Audio is arriving.
+  wrote build/0204-input-48000.wav

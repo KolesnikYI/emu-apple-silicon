@@ -5,7 +5,7 @@
 //! panics allowed to cross the boundary.
 
 use crate::descriptor::{parse_configuration, DeviceModel};
-use crate::protocol::{selector, ControlSetup, RateCode};
+use crate::protocol::{selector, ControlSetup, HeadphoneSource0204, RateCode};
 
 /// Parses a configuration descriptor into `out`.
 ///
@@ -89,6 +89,87 @@ pub unsafe extern "C" fn emu_setup_get_clock_rate_support(
         selector::CLOCK_RATE_SUPPORT,
         length,
     ));
+    0
+}
+
+/// Candidate GET_CUR for the 0204 headphone source. The caller must check the
+/// product identity and discover the digital I/O status unit first. Linux's
+/// mixer control uses a cached GET, so USB read support is not assumed.
+///
+/// # Safety
+/// `out` must point to a writable `ControlSetup`.
+#[no_mangle]
+pub unsafe extern "C" fn emu_setup_get_0204_headphone_source(
+    unit_id: u8,
+    interface: u8,
+    out: *mut ControlSetup,
+) -> i32 {
+    if out.is_null() {
+        return -1;
+    }
+    out.write(ControlSetup::get_0204_headphone_source(unit_id, interface));
+    0
+}
+
+/// SET_CUR for the 0204 headphone source; payload comes from the encoder below.
+/// The caller must restrict this request to a confirmed 0204 identity.
+///
+/// # Safety
+/// `out` must point to a writable `ControlSetup`.
+#[no_mangle]
+pub unsafe extern "C" fn emu_setup_set_0204_headphone_source(
+    unit_id: u8,
+    interface: u8,
+    out: *mut ControlSetup,
+) -> i32 {
+    if out.is_null() {
+        return -1;
+    }
+    out.write(ControlSetup::set_0204_headphone_source(unit_id, interface));
+    0
+}
+
+/// Decode an exact two-byte source response: 0 = main 1/2, 1 = aux 3/4.
+/// Returns -1 for a null pointer or -2 for an unknown or incomplete payload.
+///
+/// # Safety
+/// For `len == 2`, `bytes` must point to two readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn emu_0204_headphone_source_decode(bytes: *const u8, len: u32) -> i32 {
+    if bytes.is_null() {
+        return -1;
+    }
+    if len != 2 {
+        return -2;
+    }
+    match HeadphoneSource0204::from_payload(core::slice::from_raw_parts(bytes, 2)) {
+        Some(source) => source as i32,
+        None => -2,
+    }
+}
+
+/// Encode 0 = main 1/2 or 1 = aux 3/4 for a known sample rate. Aux is rejected
+/// above 96 kHz. Returns -1 for a null output, -2 for an invalid source/rate;
+/// errors leave `out` untouched. The caller must verify product identity.
+///
+/// # Safety
+/// `out` must point to two writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn emu_0204_headphone_source_encode(
+    source: u8,
+    sample_rate: u32,
+    out: *mut u8,
+) -> i32 {
+    if out.is_null() {
+        return -1;
+    }
+    let Some(source) = HeadphoneSource0204::from_value(source) else {
+        return -2;
+    };
+    if !source.supports_rate(sample_rate) {
+        return -2;
+    }
+    core::ptr::copy_nonoverlapping(source.payload().as_ptr(), out, 2);
     0
 }
 

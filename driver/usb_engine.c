@@ -440,7 +440,8 @@ struct Engine {
      * and exact: the fractional rates cannot be checked against a truncated
      * integer. Also the centre of the band a feedback value must land in. */
     uint32_t fb_nominal_q16;
-    uint32_t bytes_per_frame;
+    uint32_t bytes_per_frame;        /* playback; capture may have fewer channels */
+    uint32_t input_bytes_per_frame;
     uint32_t entries_per_ms;
     uint32_t entries_per_request;
     uint32_t nominal_frames;
@@ -543,6 +544,7 @@ struct Engine {
     bool have_final_stats;
     uint32_t requested_rate;
     uint32_t safety_us;
+    uint32_t headphone_source;       /* desired 0204 route; high rates temporarily use main */
     bool with_input;
     _Atomic bool streaming;
     _Atomic uint32_t fault_mode;
@@ -809,6 +811,20 @@ bool emu_engine_set_input_ring(EmuEngine* e, struct EmuRing* ring)
     return idle;
 }
 
+bool emu_engine_set_headphone_source(EmuEngine* e, uint32_t source)
+{
+    if (!e || source > EMU_0204_HEADPHONES_AUX) return false;
+    pthread_mutex_lock(&e->lifecycle_lock);
+    /* Start/stop hold this lock through the worker transition. A worker that
+     * ended on its own may still need joining, but never reads this setting
+     * after publishing running=false. The next start reaps it as usual. */
+    bool idle = !atomic_load_explicit(&e->running, memory_order_acquire);
+    bool supported = e->unit_product_id == 0x3f19 || source == EMU_0204_HEADPHONES_MAIN;
+    if (idle && supported) e->headphone_source = source;
+    pthread_mutex_unlock(&e->lifecycle_lock);
+    return idle && supported;
+}
+
 void emu_engine_destroy(EmuEngine* e)
 {
     if (!e) return;
@@ -897,6 +913,7 @@ static bool write_output_bind(Engine* e, const float* src, uint32_t count, uint6
     uint32_t bpf  = atomic_load_explicit(&e->bind_bpf, memory_order_relaxed);
     float    gain = atomic_load_explicit(&e->output_gain, memory_order_relaxed);
     if (bpf == 0) return false;
+    uint32_t channels = bpf / 3;      /* selected alternate settings are packed S24 */
 
     uint64_t played = atomic_load_explicit(&e->frames_played, memory_order_relaxed);
     if (pos + count > played) {
@@ -947,8 +964,8 @@ static bool write_output_bind(Engine* e, const float* src, uint32_t count, uint6
         uint32_t n = (uint32_t)(end - frame);
         if (n > count - done) n = count - done;
 
-        emu_pack_s24(buffer + (size_t)(frame - start) * bpf,
-                     src + (size_t)done * EMU_RING_CHANNELS, n, gain);
+        emu_pack_s24_channels(buffer + (size_t)(frame - start) * bpf,
+                              src + (size_t)done * channels, n, gain, channels);
 
         /* Recycled under us: the bytes just written belong to a slice of the
          * timeline this request no longer carries. This is diagnostics only:
@@ -1738,7 +1755,7 @@ static void capture_complete(void* refcon, IOReturn result, void* arg0)
         const IOUSBLowLatencyIsocFrame* f = &req->frames[i];
         uint32_t frames = 0;
         if (emu_frame_ok(f->frStatus)) {
-            frames = emu_frames_in_packet(f->frActCount, e->bytes_per_frame);
+            frames = emu_frames_in_packet(f->frActCount, e->input_bytes_per_frame);
         } else if (!atomic_load_explicit(&e->stopping, memory_order_relaxed)) {
             atomic_fetch_add_explicit(&e->usb_errors, 1, memory_order_relaxed);
         }
@@ -1755,10 +1772,10 @@ static void capture_complete(void* refcon, IOReturn result, void* arg0)
              * of a frame early and scrambles all of them.
              *
              * The offset is taken from the packet rather than the rate, so it
-             * is zero wherever the byte count already divides, which is every
-             * rate up to 96 kHz. The read stays inside the packet either way:
-             * lead + frames x bytes_per_frame is frActCount exactly. */
-            uint32_t lead = f->frActCount % e->bytes_per_frame;
+             * is zero wherever the byte count already divides, as on the
+             * bInterval 4 alternatives. The read stays inside the packet either way:
+             * lead + frames x input_bytes_per_frame is frActCount exactly. */
+            uint32_t lead = f->frActCount % e->input_bytes_per_frame;
             emu_ring_write_s24(e->in_ring, e->in_cursor,
                                (const uint8_t*)req->buffer + offset + lead, frames);
         } else {
@@ -1977,30 +1994,102 @@ static bool set_clock_rate(Engine* e, const EmuDeviceModel* model, uint32_t hz)
     return ok;
 }
 
-static bool select_alt(IOUSBInterfaceInterface500** intf, const EmuDeviceModel* model,
-                       uint8_t interface_number, uint32_t rate,
-                       const EmuAltSetting** chosen_out)
+/* The 0204's headphone selector is a two-byte SET_CUR on its digital-I/O XU.
+ * Linux and the original driver write this control without hardware readback;
+ * do not require an unverified GET_CUR to start an otherwise working stream. */
+static bool set_headphone_source(Engine* e, const EmuDeviceModel* model)
 {
-    const EmuAltSetting* chosen = NULL;
-    for (uint16_t i = 0; i < model->num_alt_settings; i++) {
-        const EmuAltSetting* a = &model->alt_settings[i];
-        if (a->interface_number != interface_number || a->data_endpoint == 0) continue;
-        if (a->sample_rate != rate) continue;
-        /* The ring and the published stream format are stereo, so an alt
-         * setting with any other channel count would be decoded at the wrong
-         * stride. The 0404 USB offers four-channel alts at every rate it
-         * offers stereo ones, which makes the rate alone ambiguous. */
-        if (a->channels != EMU_RING_CHANNELS) continue;
-        if (!chosen || a->interval > chosen->interval) chosen = a;
-    }
-    if (!chosen) return false;
+    uint16_t product = e->identity ? e->identity->product_id : e->unit_product_id;
+    if (product != 0x3f19) return true;
 
-    (*intf)->SetAlternateInterface(intf, 0);
-    if ((*intf)->SetAlternateInterface(intf, chosen->alternate_setting) != kIOReturnSuccess) {
+    const EmuExtensionUnit* xu = NULL;
+    for (uint8_t i = 0; i < model->num_extension_units; i++) {
+        const EmuExtensionUnit* candidate = &model->extension_units[i];
+        if (candidate->extension_code == EMU_XU_DIGITAL_IO_STATUS) {
+            xu = candidate;
+            break;
+        }
+    }
+    if (!xu || !(xu->controls & (1u << 3))) return false;
+
+    /* The independent 3/4 pair disappears above 96 kHz. Keep the user's choice
+     * cached so returning to a lower rate restores it automatically. */
+    uint8_t source = e->requested_rate > 96000 ? EMU_0204_HEADPHONES_MAIN
+                                              : (uint8_t)e->headphone_source;
+    uint8_t payload[2];
+    EmuControlSetup setup;
+    if (emu_0204_headphone_source_encode(source, e->requested_rate, payload) != 0
+        || emu_setup_set_0204_headphone_source(xu->unit_id, model->control_interface, &setup) != 0) {
         return false;
     }
-    *chosen_out = chosen;
-    return true;
+    if ((*e->device)->USBDeviceOpen(e->device) != kIOReturnSuccess
+        && (*e->device)->USBDeviceOpenSeize(e->device) != kIOReturnSuccess) return false;
+
+    IOUSBDevRequestTO req = {0};
+    req.bmRequestType = setup.bm_request_type;
+    req.bRequest = setup.b_request;
+    req.wValue = setup.w_value;
+    req.wIndex = setup.w_index;
+    req.wLength = setup.w_length;
+    req.pData = payload;
+    req.noDataTimeout = 1000;
+    req.completionTimeout = 1000;
+    bool ok = (*e->device)->DeviceRequestTO(e->device, &req) == kIOReturnSuccess;
+    (*e->device)->USBDeviceClose(e->device);
+    return ok;
+}
+
+static bool audio_alt_matches(const EmuAltSetting* a, uint8_t interface_number,
+                               uint32_t rate, uint32_t channels, bool input)
+{
+    return a->interface_number == interface_number && a->data_endpoint != 0
+        && ((a->data_endpoint & 0x80) != 0) == input
+        && a->sample_rate == rate && a->channels == channels
+        && a->subframe_size == 3 && a->bit_resolution == 24
+        /* The request scheduler covers whole milliseconds, with up to eight
+         * service intervals per millisecond. Longer intervals need a different
+         * request geometry rather than the one-entry-per-ms approximation. */
+        && a->interval >= 1 && a->interval <= 4;
+}
+
+/* Pick both directions before touching either interface. Capture sizes one
+ * playback packet at a time, so their service intervals must agree even when
+ * their channel counts differ. The 0204's four-channel 88.2/96 kHz output has
+ * only bInterval 3; capture also offers bInterval 4 at those rates. Choosing
+ * each direction independently would pair incompatible packet clocks. */
+static bool select_stream_alts(const EmuDeviceModel* model, uint32_t rate,
+                                uint32_t output_channels, bool with_input,
+                                const EmuAltSetting** chosen_out,
+                                const EmuAltSetting** chosen_in)
+{
+    *chosen_out = NULL;
+    *chosen_in = NULL;
+    for (uint16_t i = 0; i < model->num_alt_settings; i++) {
+        const EmuAltSetting* out = &model->alt_settings[i];
+        if (!audio_alt_matches(out, 1, rate, output_channels, false)) continue;
+        if (*chosen_out && out->interval <= (*chosen_out)->interval) continue;
+        const EmuAltSetting* input = NULL;
+        if (with_input) {
+            for (uint16_t j = 0; j < model->num_alt_settings; j++) {
+                const EmuAltSetting* a = &model->alt_settings[j];
+                if (audio_alt_matches(a, 2, rate, EMU_RING_CHANNELS, true)
+                    && a->interval == out->interval) {
+                    input = a;
+                    break;
+                }
+            }
+            if (!input) continue;
+        }
+        *chosen_out = out;
+        *chosen_in = input;
+    }
+    return *chosen_out != NULL;
+}
+
+static bool apply_alt(IOUSBInterfaceInterface500** intf, const EmuAltSetting* alt)
+{
+    return (*intf)->SetAlternateInterface(intf, 0) == kIOReturnSuccess
+        && (*intf)->SetAlternateInterface(intf, alt->alternate_setting) == kIOReturnSuccess;
 }
 
 /*
@@ -2349,7 +2438,15 @@ static SessionEnd stream_session(Engine* e, bool announced)
         ENGINE_FAIL("setup step near line 2030");
     }
 
+    const EmuAltSetting *out_alt = NULL, *in_alt = NULL;
+    uint32_t output_channels = emu_output_channels(e->identity->product_id, e->requested_rate);
+    if (!select_stream_alts(&model, e->requested_rate, output_channels, e->with_input,
+                            &out_alt, &in_alt)) {
+        ENGINE_FAIL("no compatible audio alternate settings for this rate and channel count");
+    }
+
     if (!set_clock_rate(e, &model, e->requested_rate)) ENGINE_FAIL("device would not take the sample rate");
+    if (!set_headphone_source(e, &model)) ENGINE_FAIL("device would not take the headphone source");
 
     if (!emu_find_interface(e->device, 1, &e->out_intf)) ENGINE_FAIL("no playback interface");
     if (e->with_input && !emu_find_interface(e->device, 2, &e->in_intf)) ENGINE_FAIL("no capture interface");
@@ -2363,11 +2460,8 @@ static SessionEnd stream_session(Engine* e, bool announced)
 
     /* Interface 2 stays at alternate setting 0 when it is not opened: no
      * bandwidth reserved for it, and no IN transaction on the bus. */
-    const EmuAltSetting *out_alt = NULL, *in_alt = NULL;
-    if (!select_alt(e->out_intf, &model, 1, e->requested_rate, &out_alt)) ENGINE_FAIL("no playback alt setting for this rate");
-    if (e->in_intf && !select_alt(e->in_intf, &model, 2, e->requested_rate, &in_alt)) {
-        ENGINE_FAIL("setup step near line 2050");
-    }
+    if (!apply_alt(e->out_intf, out_alt)) ENGINE_FAIL("could not select the playback alternate setting");
+    if (e->in_intf && !apply_alt(e->in_intf, in_alt)) ENGINE_FAIL("could not select the capture alternate setting");
 
     if (!emu_find_isoc_pipe(e->out_intf, kUSBOut, &e->out_pipe, &e->out_max)) {
         ENGINE_FAIL("setup step near line 2054");
@@ -2387,7 +2481,7 @@ static SessionEnd stream_session(Engine* e, bool announced)
     e->fb_abort_pipe = e->fb_pipe;
 
     e->bytes_per_frame = out_alt->channels * out_alt->subframe_size;
-    if (e->bytes_per_frame == 0) e->bytes_per_frame = 6;
+    e->input_bytes_per_frame = in_alt ? in_alt->channels * in_alt->subframe_size : 6;
     /* The direct path's whole map, besides the per-request ranges: a
      * request's byte layout is linear in this. */
     atomic_store_explicit(&e->bind_bpf, e->bytes_per_frame, memory_order_relaxed);

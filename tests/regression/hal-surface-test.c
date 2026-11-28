@@ -41,6 +41,7 @@ unsigned emu_enumerate_units(EmuUnit* out, unsigned max)
 struct Engine {
     uint16_t product;
     uint64_t location;
+    uint32_t headphone_source;
     bool     running;
     uint64_t frames, host;          /* what emu_engine_timeline hands back */
     uint32_t fault;
@@ -95,6 +96,13 @@ void emu_engine_set_failure_handler(EmuEngine* e, void (*handler)(void*), void* 
 {
     e->failed = handler;
     e->failed_context = context;
+}
+
+bool emu_engine_set_headphone_source(EmuEngine* e, uint32_t source)
+{
+    if (!e || source > 1 || e->running) return false;
+    e->headphone_source = source;
+    return true;
 }
 
 bool emu_engine_start(EmuEngine* e, uint32_t sample_rate, uint32_t output_safety_us,
@@ -175,10 +183,27 @@ static const char* cc(UInt32 v)
     return s;
 }
 
+static struct {
+    AudioObjectID object;
+    AudioObjectPropertyAddress address;
+} gRecordedChanges[16];
+static unsigned gRecordedChangeCount;
+static bool gRecordChanges;
+
 static OSStatus host_changed(AudioServerPlugInHostRef host, AudioObjectID object,
                              UInt32 count, const AudioObjectPropertyAddress* addresses)
 {
     (void)host;
+    if (gRecordChanges) {
+        for (UInt32 i = 0; i < count; i++) {
+            CHECK(gRecordedChangeCount < sizeof gRecordedChanges / sizeof gRecordedChanges[0]);
+            if (gRecordedChangeCount < sizeof gRecordedChanges / sizeof gRecordedChanges[0]) {
+                gRecordedChanges[gRecordedChangeCount].object = object;
+                gRecordedChanges[gRecordedChangeCount].address = addresses[i];
+            }
+            gRecordedChangeCount++;
+        }
+    }
     say("  host: changed object=%u", (unsigned)object);
     for (UInt32 i = 0; i < count; i++)
         say(" %s/%s", cc(addresses[i].mSelector), cc(addresses[i].mScope));
@@ -319,6 +344,32 @@ static void format_line(const char* label, AudioObjectID stream, UInt32 selector
         (unsigned)f.mBitsPerChannel, (unsigned)f.mBytesPerFrame);
 }
 
+static void formats_0204(AudioObjectID device, bool input)
+{
+    static const Float64 expected_rates[] = { 44100, 48000, 88200, 96000, 176400, 192000 };
+    AudioObjectID stream = device + (input ? kRole_StreamInput : kRole_StreamOutput);
+    UInt32 selectors[] = { kAudioStreamPropertyAvailableVirtualFormats, kAudioStreamPropertyAvailablePhysicalFormats };
+    for (unsigned kind = 0; kind < 2; kind++) {
+        AudioStreamRangedDescription formats[6] = { 0 };
+        UInt32 bytes = 0;
+        CHECK(size_of(stream, selectors[kind], GLOBAL) == sizeof formats);
+        CHECK(get(stream, selectors[kind], GLOBAL, sizeof formats, formats, &bytes) == 0);
+        CHECK(bytes == sizeof formats);
+        if (kind == 0) say("  %s available formats:", input ? "input" : "output");
+        for (unsigned i = 0; i < 6; i++) {
+            UInt32 channels = input || expected_rates[i] > 96000 ? 2 : 4;
+            const AudioStreamBasicDescription* f = &formats[i].mFormat;
+            CHECK(formats[i].mSampleRateRange.mMinimum == expected_rates[i]);
+            CHECK(formats[i].mSampleRateRange.mMaximum == expected_rates[i]);
+            CHECK(f->mSampleRate == expected_rates[i] && f->mChannelsPerFrame == channels);
+            CHECK(f->mFormatID == kAudioFormatLinearPCM && f->mBitsPerChannel == 32);
+            CHECK(f->mBytesPerFrame == channels * sizeof(float) && f->mBytesPerPacket == f->mBytesPerFrame);
+            if (kind == 0) say(" %.0f/%u", f->mSampleRate, (unsigned)f->mChannelsPerFrame);
+        }
+        if (kind == 0) say("\n");
+    }
+}
+
 static int by_name(const void* a, const void* b)
 {
     return strcmp(*(const char* const*)a, *(const char* const*)b);
@@ -328,6 +379,39 @@ static void set_rate(AudioObjectID device, Float64 rate)
 {
     CHECK(set(device, kAudioDevicePropertyNominalSampleRate, sizeof rate, &rate) == 0);
     perform_pending();
+}
+
+/* With input mode on, only the changing output geometry and effective
+ * headphone route need additional notifications. Check their object, scope,
+ * element and multiplicity, including transitions that should be silent. */
+static void rate_notifications(AudioObjectID device, Float64 rate,
+                               bool channels_changed, bool headphones_changed)
+{
+    gRecordedChangeCount = 0;
+    gRecordChanges = true;
+    set_rate(device, rate);
+    gRecordChanges = false;
+
+    unsigned virtual_count = 0, physical_count = 0, streams_count = 0, headphone_count = 0;
+    for (unsigned i = 0; i < gRecordedChangeCount &&
+                         i < sizeof gRecordedChanges / sizeof gRecordedChanges[0]; i++) {
+        AudioObjectID object = gRecordedChanges[i].object;
+        const AudioObjectPropertyAddress* a = &gRecordedChanges[i].address;
+        CHECK(a->mElement == kAudioObjectPropertyElementMain);
+        if (object == device + kRole_StreamOutput && a->mScope == GLOBAL &&
+            a->mSelector == kAudioStreamPropertyVirtualFormat) virtual_count++;
+        else if (object == device + kRole_StreamOutput && a->mScope == GLOBAL &&
+                 a->mSelector == kAudioStreamPropertyPhysicalFormat) physical_count++;
+        else if (object == device && a->mScope == OUTPUT &&
+                 a->mSelector == kAudioDevicePropertyStreams) streams_count++;
+        else if (object == device && a->mScope == GLOBAL &&
+                 a->mSelector == kEMUProperty_HeadphoneSource) headphone_count++;
+        else CHECK(!"unexpected rate-change notification");
+    }
+    CHECK(virtual_count == (unsigned)channels_changed);
+    CHECK(physical_count == (unsigned)channels_changed);
+    CHECK(streams_count == (unsigned)channels_changed);
+    CHECK(headphone_count == (unsigned)headphones_changed);
 }
 
 /* --- the inventory --------------------------------------------------------- */
@@ -484,7 +568,7 @@ static void rate_table(AudioObjectID dev)
     static const Float64 kRates[] = { 44100, 48000, 88200, 96000, 176400, 192000 };
     say("  rate | latency in/out | safety in/out (frames)\n");
     for (unsigned i = 0; i < 6; i++) {
-        set_rate(dev, kRates[i]);
+        rate_notifications(dev, kRates[i], false, false);
         Float64 now = 0;
         CHECK(get(dev, kAudioDevicePropertyNominalSampleRate, GLOBAL, sizeof now, &now, NULL) == 0);
         CHECK(now == kRates[i]);
@@ -766,6 +850,8 @@ int main(void)
     dump_device(tracker);
     say("== 0404 USB, slot 1\n");
     dump_identity(emu0404);
+    CHECK(!has(tracker, kEMUProperty_HeadphoneSource));
+    CHECK(!has(emu0404, kEMUProperty_HeadphoneSource));
 
     {
         AudioObjectPropertyAddress a = addr(kAudioPlugInPropertyTranslateUIDToDevice, GLOBAL);
@@ -783,6 +869,9 @@ int main(void)
 
     say("== rates, Tracker Pre\n");
     rate_table(tracker);
+    say("== rate notifications, 0404 USB\n");
+    rate_notifications(emu0404, 192000, false, false);
+    rate_notifications(emu0404, 48000, false, false);
 
     say("== output safety offset 'emuS', Tracker Pre\n");
     static const long long kSafety[] = { 1000, 10000, 50000, 4000 };
@@ -869,10 +958,10 @@ int main(void)
     ids("  device list", kObjectID_PlugIn, kAudioPlugInPropertyDeviceList, GLOBAL);
     CHECK(gEMUInterface.StartIO(D, tracker, 1) == kAudioHardwareBadObjectError);
 
-    /* The 0204 currently uses its stereo alts. Pin its identity and client
-     * format separately from the descriptor fixture, which also has four-
-     * channel output alts that this HAL does not publish. */
-    say("== 0204 USB stereo discovery\n");
+    /* The 0204 has stereo capture at every rate and four outputs through
+     * 96 kHz. The available formats and live format must describe the same
+     * geometry when a rate change adds or removes the headphone pair. */
+    say("== 0204 USB asymmetric discovery\n");
     const EmuDeviceIdentity* emu0204_identity = emu_device_for_product(0x3f19);
     CHECK(emu0204_identity != NULL);
     if (!emu0204_identity) return 1;
@@ -888,6 +977,8 @@ int main(void)
     ids("  streams output", emu0204, kAudioDevicePropertyStreams, OUTPUT);
     format_line("  input format", emu0204 + kRole_StreamInput, kAudioStreamPropertyVirtualFormat);
     format_line("  output format", emu0204 + kRole_StreamOutput, kAudioStreamPropertyVirtualFormat);
+    formats_0204(emu0204, true);
+    formats_0204(emu0204, false);
     {
         const Float64 expected[] = { 44100, 48000, 88200, 96000, 176400, 192000 };
         AudioValueRange rates[6] = { 0 };
@@ -909,8 +1000,33 @@ int main(void)
                                             sizeof found, &size, &found) == 0);
         CHECK(found == emu0204);
     }
+    CHECK(has(emu0204, kEMUProperty_HeadphoneSource));
+    CHECK(settable(emu0204, kEMUProperty_HeadphoneSource));
+    say("  headphone source: %s\n", str(emu0204, kEMUProperty_HeadphoneSource));
+    set_str(emu0204, kEMUProperty_HeadphoneSource, "aux", 0);
+    set_str(emu0204, kEMUProperty_HeadphoneSource, "other", kAudioHardwareIllegalOperationError);
     CHECK(gEMUInterface.StartIO(D, emu0204, 1) == 0);
+    CHECK(device_for_object(emu0204, NULL)->engine->headphone_source == 1);
+    set_str(emu0204, kEMUProperty_HeadphoneSource, "main", kAudioHardwareIllegalOperationError);
     CHECK(gEMUInterface.StopIO(D, emu0204, 1) == 0);
+    rate_notifications(emu0204, 96000, false, false);
+    CHECK(strcmp(str(emu0204, kEMUProperty_HeadphoneSource), "aux") == 0);
+    rate_notifications(emu0204, 192000, true, true);
+    format_line("  high-rate input", emu0204 + kRole_StreamInput, kAudioStreamPropertyVirtualFormat);
+    format_line("  high-rate output", emu0204 + kRole_StreamOutput, kAudioStreamPropertyVirtualFormat);
+    CHECK(strcmp(str(emu0204, kEMUProperty_HeadphoneSource), "main") == 0);
+    set_str(emu0204, kEMUProperty_HeadphoneSource, "aux", kAudioHardwareIllegalOperationError);
+    rate_notifications(emu0204, 176400, false, false);
+    CHECK(strcmp(str(emu0204, kEMUProperty_HeadphoneSource), "main") == 0);
+    rate_notifications(emu0204, 96000, true, true);
+    format_line("  restored input", emu0204 + kRole_StreamInput, kAudioStreamPropertyVirtualFormat);
+    format_line("  restored output", emu0204 + kRole_StreamOutput, kAudioStreamPropertyVirtualFormat);
+    CHECK(strcmp(str(emu0204, kEMUProperty_HeadphoneSource), "aux") == 0);
+    set_str(emu0204, kEMUProperty_HeadphoneSource, "main", 0);
+    rate_notifications(emu0204, 176400, true, false);
+    CHECK(strcmp(str(emu0204, kEMUProperty_HeadphoneSource), "main") == 0);
+    rate_notifications(emu0204, 48000, true, false);
+    CHECK(strcmp(str(emu0204, kEMUProperty_HeadphoneSource), "main") == 0);
     gBusCount = 0;
     gObserver();
     ids("  device list", kObjectID_PlugIn, kAudioPlugInPropertyDeviceList, GLOBAL);

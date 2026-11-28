@@ -1,0 +1,22 @@
+EMU_PRODUCT=3f19: asking for 3f19
+note: E-MU 0204 USB has not been verified against this driver
+clock rate unit 12 on interface 0
+original rate: code 1  = 48000 Hz
+
+  44100 Hz (code 0)
+    SET_CUR 0 (44100 Hz) -> GET_CUR 0 (44100 Hz)  verified
+  48000 Hz (code 1)
+    SET_CUR 1 (48000 Hz) -> GET_CUR 1 (48000 Hz)  verified
+  88200 Hz (code 2)
+    SET_CUR 2 (88200 Hz) -> GET_CUR 2 (88200 Hz)  verified
+  96000 Hz (code 3)
+    SET_CUR 3 (96000 Hz) -> GET_CUR 3 (96000 Hz)  verified
+  176400 Hz (code 4)
+    SET_CUR 4 (176400 Hz) -> GET_CUR 4 (176400 Hz)  verified
+  192000 Hz (code 5)
+    SET_CUR 5 (192000 Hz) -> GET_CUR 5 (192000 Hz)  verified
+
+restoring original rate (code 1)
+    SET_CUR 1 (48000 Hz) -> GET_CUR 1 (48000 Hz)  verified
+
+6/6 rate changes verified

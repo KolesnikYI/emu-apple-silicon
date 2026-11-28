@@ -1,0 +1,5 @@
+building the two-part HAL
+  signing ad-hoc (no Apple Development certificate found)
+building the MIDI driver
+  signing ad-hoc (no Apple Development certificate found)
+make: Nothing to be done for `test-build'.

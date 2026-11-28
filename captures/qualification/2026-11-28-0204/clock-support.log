@@ -1,0 +1,5 @@
+EMU_PRODUCT=3f19: asking for 3f19
+note: E-MU 0204 USB has not been verified against this driver
+  wLength=1  raw: 3f   as bitmap: 44100 48000 88200 96000 176400 192000
+  wLength=2  raw: 3f b8   as bitmap: 44100 48000 88200 96000 176400 192000
+  wLength=4  raw: 3f b8 88 81   as bitmap: 44100 48000 88200 96000 176400 192000

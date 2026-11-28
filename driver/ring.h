@@ -178,13 +178,19 @@ static inline void emu_pack_sample_s24(uint8_t* p, float sample)
     p[2] = (uint8_t)((v >> 16) & 0xff);
 }
 
-/* Interleaved Float32 stereo straight to packed 24-bit, with gain and
+/* Interleaved Float32 straight to packed 24-bit, with gain and
  * clipping: the output path, where Core Audio's own mix buffer is the source
  * and a submitted USB request's buffer is the destination. Converted in place
  * rather than through a staging buffer, on Core Audio's IO thread. */
-static inline void emu_pack_s24(uint8_t* dst, const float* src, uint32_t count, float gain)
+static inline void emu_pack_s24_channels(uint8_t* dst, const float* src,
+                                         uint32_t count, float gain, uint32_t channels)
 {
-    for (uint32_t i = 0; i < count * EMU_RING_CHANNELS; i++) {
+    for (size_t i = 0; i < (size_t)count * channels; i++) {
         emu_pack_sample_s24(dst + i * 3, src[i] * gain);
     }
+}
+
+static inline void emu_pack_s24(uint8_t* dst, const float* src, uint32_t count, float gain)
+{
+    emu_pack_s24_channels(dst, src, count, gain, EMU_RING_CHANNELS);
 }

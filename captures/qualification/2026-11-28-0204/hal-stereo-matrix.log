@@ -1,0 +1,21 @@
+[1/10] 44100-512: starting
+[1/10] 44100-512: PASS; bound +180736, capture +180799
+[2/10] 48000-512: starting
+[2/10] 48000-512: PASS; bound +196608, capture +196800
+[3/10] 88200-512: starting
+[3/10] 88200-512: PASS; bound +361472, capture +361595
+[4/10] 96000-512: starting
+[4/10] 96000-512: PASS; bound +397824, capture +397824
+[5/10] 176400-512: starting
+[5/10] 176400-512: PASS; bound +723456, capture +722901
+[6/10] 48000-after-176400: starting
+[6/10] 48000-after-176400: PASS; bound +199168, capture +199200
+[7/10] 192000-512: starting
+[7/10] 192000-512: PASS; bound +797184, capture +796906
+[8/10] 48000-after-192000: starting
+[8/10] 48000-after-192000: PASS; bound +199168, capture +199008
+[9/10] 48000-128: starting
+[9/10] 48000-128: PASS; bound +199040, capture +199008
+[10/10] 96000-128: starting
+[10/10] 96000-128: PASS; bound +398336, capture +398400
+PASS: 10 silent cases; snapshots: /Users/ankolesnik/emu-apple-silicon/captures/qualification/2026-11-28-0204/matrix

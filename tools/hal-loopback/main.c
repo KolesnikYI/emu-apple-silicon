@@ -37,6 +37,7 @@
 
 #define DEVICE_UID "net.batarelo.EMUTrackerPre"
 #define CHANNELS   2
+static unsigned gOutputPair; /* 0 = main 1/2, 2 = auxiliary 3/4 */
 
 /*
  * Thresholds. Each one is a claim about the driver, not about the hardware's
@@ -551,8 +552,11 @@ static OSStatus loop_proc(AudioObjectID device, const AudioTimeStamp* now,
     }
 
     if (have_out) {
-        unsigned frames = output->mBuffers[0].mDataByteSize / (CHANNELS * sizeof(float));
+        unsigned out_ch = output->mBuffers[0].mNumberChannels;
+        if (out_ch == 0) out_ch = CHANNELS;
+        unsigned frames = output->mBuffers[0].mDataByteSize / (out_ch * sizeof(float));
         float* dst = (float*)output->mBuffers[0].mData;
+        memset(dst, 0, output->mBuffers[0].mDataByteSize);
         if (frames < loop->frames_min) loop->frames_min = frames;
         if (frames > loop->frames_max) loop->frames_max = frames;
 
@@ -564,19 +568,19 @@ static OSStatus loop_proc(AudioObjectID device, const AudioTimeStamp* now,
         loop->next_out = outputTime->mSampleTime + frames;
 
         double position = outputTime->mSampleTime - loop->out_origin;
-        if (position >= 0.0) {
+        if (position >= 0.0 && gOutputPair + 1 < out_ch) {
             uint64_t at = (uint64_t)(position + 0.5);
             for (unsigned i = 0; i < frames; i++) {
                 uint64_t p = at + i;
                 bool inside = p < loop->plan_frames;
-                dst[i * CHANNELS + 0] = inside ? loop->plan[p * CHANNELS + 0] : 0.0f;
-                dst[i * CHANNELS + 1] = inside ? loop->plan[p * CHANNELS + 1] : 0.0f;
+                dst[i * out_ch + gOutputPair] = inside ? loop->plan[p * CHANNELS + 0] : 0.0f;
+                dst[i * out_ch + gOutputPair + 1] = inside ? loop->plan[p * CHANNELS + 1] : 0.0f;
             }
             uint64_t reached = at + frames;
             if (reached > loop->plan_frames) reached = loop->plan_frames;
             atomic_store_explicit(&loop->consumed, reached, memory_order_relaxed);
         } else {
-            memset(dst, 0, (size_t)frames * CHANNELS * sizeof(float));
+            memset(dst, 0, (size_t)frames * out_ch * sizeof(float));
         }
     }
 
@@ -637,6 +641,22 @@ static bool run_stream(AudioObjectID device, Loop* loop, double rate,
                        Diag* before, Diag* after, Diag* final,
                        uint64_t* analysis_start)
 {
+    AudioObjectPropertyAddress streams = {
+        kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain
+    };
+    AudioObjectID stream = kAudioObjectUnknown;
+    UInt32 bytes = sizeof stream;
+    AudioStreamBasicDescription format = {0};
+    AudioObjectPropertyAddress fmt = {
+        kAudioStreamPropertyVirtualFormat, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain
+    };
+    if (AudioObjectGetPropertyData(device, &streams, 0, NULL, &bytes, &stream) != noErr) return false;
+    bytes = sizeof format;
+    if (AudioObjectGetPropertyData(stream, &fmt, 0, NULL, &bytes, &format) != noErr ||
+        format.mChannelsPerFrame < gOutputPair + 2) {
+        fprintf(stderr, "error: output pair %u/%u is unavailable at this rate\n", gOutputPair + 1, gOutputPair + 2);
+        return false;
+    }
     AudioDeviceIOProcID proc = NULL;
     if (AudioDeviceCreateIOProcID(device, loop_proc, loop, &proc) != noErr || !proc) {
         fprintf(stderr, "error: AudioDeviceCreateIOProcID failed\n");
@@ -1279,6 +1299,7 @@ static void usage(void)
         "  -a <dBFS>           playback level                     (default -12)\n"
         "  -r <hz>             set the sample rate first\n"
         "  -b <frames>         set the IO buffer size first\n"
+        "  -o main|aux         output pair 1/2 or 3/4 (capture uses inputs 1/2)\n"
         "  -n <count>          chirps in the latency test         (default 5)\n"
         "  -w <file.wav>       write the captured audio (32-bit float)\n"
         "  -i <name|uid>       listen on another interface rather than this one\n"
@@ -1307,12 +1328,17 @@ int main(int argc, char** argv)
     int opt;
     const char* capture_name = NULL;
     bool no_prime = false;
-    while ((opt = getopt(argc, argv, "s:a:r:b:n:w:i:N:Ph")) != -1) {
+    while ((opt = getopt(argc, argv, "s:a:r:b:n:w:i:N:o:Ph")) != -1) {
         switch (opt) {
             case 's': options.seconds = atof(optarg); break;
             case 'a': level_db = atof(optarg); break;
             case 'r': options.rate = atof(optarg); break;
             case 'b': options.buffer = (unsigned)atoi(optarg); break;
+            case 'o':
+                if (strcmp(optarg, "main") == 0) gOutputPair = 0;
+                else if (strcmp(optarg, "aux") == 0) gOutputPair = 2;
+                else { fprintf(stderr, "error: -o expects main or aux\n"); return 2; }
+                break;
             case 'n': {
                 int n = atoi(optarg);
                 if (n < 1 || n > 64) {

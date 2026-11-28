@@ -1,0 +1,22 @@
+{
+  "file": "build/0204-input-48000.wav",
+  "rate": 48000,
+  "channels": 2,
+  "sample_width_bytes": 2,
+  "frames": 479744,
+  "seconds": 9.994666666666667,
+  "levels": [
+    {
+      "channel": 1,
+      "peak_dbfs": -40.708859840051346,
+      "rms_dbfs": -67.17678010035404,
+      "clipped_samples": 0
+    },
+    {
+      "channel": 2,
+      "peak_dbfs": -7.30677019661872,
+      "rms_dbfs": -25.20541443743381,
+      "clipped_samples": 0
+    }
+  ]
+}

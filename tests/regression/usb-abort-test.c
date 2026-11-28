@@ -122,6 +122,7 @@ static Engine* fixture(bool capture)
     e->nominal_frames = 48;
     e->sample_rate = 48000;
     e->bytes_per_frame = 6;
+    e->input_bytes_per_frame = 6;
     e->out_max = e->in_max = 288;
     e->next_in_frame = e->next_out_frame = 1000;
     mach_timebase_info_data_t tb;
@@ -403,6 +404,277 @@ static void output_books(void)
     free(buffer);
 }
 
+static EmuAltSetting audio_alt(uint8_t interface, uint8_t channels, uint8_t interval)
+{
+    return (EmuAltSetting){
+        .interface_number = interface,
+        .data_endpoint = interface == 1 ? 0x01 : 0x82,
+        .channels = channels,
+        .subframe_size = 3,
+        .bit_resolution = 24,
+        .sample_rate = 96000,
+        .interval = interval,
+    };
+}
+
+static void paired_alternate_settings(void)
+{
+    puts("\nAsymmetric audio alternate settings");
+    EmuDeviceModel model = { .num_alt_settings = 5 };
+    model.alt_settings[0] = audio_alt(2, 2, 4);
+    model.alt_settings[1] = audio_alt(1, 4, 3);
+    model.alt_settings[2] = audio_alt(2, 2, 3);
+    model.alt_settings[3] = audio_alt(1, 2, 4);
+    model.alt_settings[4] = audio_alt(1, 4, 4);
+    model.alt_settings[4].bit_resolution = 16; /* a larger interval with the wrong format */
+    const EmuAltSetting *out = NULL, *input = NULL;
+
+    check(select_stream_alts(&model, 96000, 4, true, &out, &input)
+          && out == &model.alt_settings[1] && input == &model.alt_settings[2],
+          "quad output chooses the matching short capture interval, not the longest capture alt");
+    check(select_stream_alts(&model, 96000, 2, true, &out, &input)
+          && out->interval == 4 && input->interval == 4,
+          "stereo retains the largest common service interval");
+
+    model.alt_settings[2].interval = 2;
+    check(!select_stream_alts(&model, 96000, 4, true, &out, &input) && !out && !input,
+          "individually valid directions without a common interval are refused");
+    check(select_stream_alts(&model, 96000, 4, false, &out, &input)
+          && out == &model.alt_settings[1] && !input,
+          "playback alone does not require a capture alternate setting");
+    check(!select_stream_alts(&model, 192000, 4, false, &out, &input),
+          "the selector does not substitute a different rate or channel count");
+}
+
+static void captured_alternate_settings(void)
+{
+    puts("\nCaptured device alternate settings");
+    static const struct {
+        uint16_t product;
+        const char* path;
+    } fixtures[] = {
+        {0x3f19, "captures/descriptors/0204-usb-config.bin"},
+        {0x3f04, "captures/descriptors/0404-usb-config.bin"},
+        {0x3f0a, "captures/descriptors/tracker-pre-config.bin"},
+    };
+    static const uint32_t rates[] = {44100, 48000, 88200, 96000, 176400, 192000};
+    for (size_t i = 0; i < sizeof fixtures / sizeof fixtures[0]; i++) {
+        uint8_t bytes[4096];
+        FILE* file = fopen(fixtures[i].path, "rb");
+        if (!file) {
+            perror(fixtures[i].path);
+            check(false, "captured USB descriptor can be opened");
+            continue;
+        }
+        size_t count = fread(bytes, 1, sizeof bytes, file);
+        bool read_ok = !ferror(file) && feof(file);
+        fclose(file);
+        EmuDeviceModel model;
+        if (!read_ok || emu_parse_config_descriptor(bytes, (uint32_t)count, &model) != 0) {
+            check(false, "captured USB descriptor parses completely");
+            continue;
+        }
+        for (size_t j = 0; j < sizeof rates / sizeof rates[0]; j++) {
+            uint32_t rate = rates[j];
+            uint32_t channels = fixtures[i].product == 0x3f19 && rate <= 96000 ? 4 : 2;
+            uint8_t interval = rate > 96000 || (channels == 4 && rate > 48000) ? 3 : 4;
+            for (unsigned duplex = 0; duplex < 2; duplex++) {
+                const EmuAltSetting *out = NULL, *input = NULL;
+                bool ok = select_stream_alts(&model, rate,
+                              emu_output_channels(fixtures[i].product, rate), duplex, &out, &input);
+                char description[160];
+                snprintf(description, sizeof description,
+                         "%04x at %u Hz selects %u OUT%s, interval %u",
+                         fixtures[i].product, rate, channels,
+                         duplex ? " / 2 IN" : " only", interval);
+                check(ok && out && out->channels == channels && out->interval == interval
+                      && out->sample_rate == rate && out->data_endpoint == 0x01
+                      && (duplex ? input && input->channels == 2 && input->interval == interval
+                                   && input->sample_rate == rate && input->data_endpoint == 0x82
+                                 : !input), description);
+            }
+        }
+    }
+}
+
+static void quad_output_binding(void)
+{
+    puts("\nFour-channel playback binding");
+    static const float samples[12] = {
+        1, -1, 0.5f, -0.5f, 0.25f, -0.25f, 2, -2, 0.125f, -0.125f, 0.75f, -0.75f,
+    };
+    static const uint8_t expected[36] = {
+        0xff,0xff,0x7f, 0x01,0x00,0x80, 0xff,0xff,0x3f, 0x01,0x00,0xc0,
+        0xff,0xff,0x1f, 0x01,0x00,0xe0, 0xff,0xff,0x7f, 0x01,0x00,0x80,
+        0xff,0xff,0x0f, 0x01,0x00,0xf0, 0xff,0xff,0x5f, 0x01,0x00,0xa0,
+    };
+    uint8_t packed[38];
+    memset(packed, 0xa5, sizeof packed);
+    emu_pack_s24_channels(packed + 1, samples, 3, 1.0f, 4);
+    check(memcmp(packed + 1, expected, sizeof expected) == 0
+          && packed[0] == 0xa5 && packed[37] == 0xa5,
+          "packing preserves all four channels and clips without overrunning the output");
+
+    emu_pack_s24_channels(packed + 1, samples, 1, 0.5f, 4);
+    static const uint8_t half_gain[12] = {
+        0xff,0xff,0x3f, 0x01,0x00,0xc0, 0xff,0xff,0x1f, 0x01,0x00,0xe0,
+    };
+    check(memcmp(packed + 1, half_gain, sizeof half_gain) == 0,
+          "software gain applies to every channel in a four-channel frame");
+
+    Engine* e = emu_engine_create(0x3f19, 0);
+    assert(e);
+    uint8_t first[26], second[26];
+    memset(first, 0xa5, sizeof first);
+    memset(second, 0xa5, sizeof second);
+    bind_publish(e, 0, first + 1, 10, 12);
+    bind_publish(e, 1, second + 1, 12, 14);
+    atomic_store(&e->bind_bpf, 12);
+    atomic_store(&e->bind_count, 2);
+    atomic_store(&e->bind_gate, 0);
+    atomic_store(&e->running, true);
+    emu_engine_write_output(e, samples, 3, 11);
+    check(memcmp(first + 13, expected, 12) == 0
+          && memcmp(second + 1, expected + 12, 24) == 0,
+          "a write crossing USB requests advances the source by four samples per frame");
+    bool intact = first[25] == 0xa5 && second[0] == 0xa5 && second[25] == 0xa5;
+    for (unsigned i = 0; i < 13; i++) intact = intact && first[i] == 0xa5;
+    check(intact, "binding leaves unwritten frames and surrounding bytes untouched");
+    EmuEngineStats stats = {0};
+    emu_engine_stats(e, &stats);
+    check(stats.frames_offered == 3 && stats.frames_bound == 3 && stats.unmapped_frames == 0,
+          "four-channel playback accounts sample frames, not channel samples");
+    atomic_store(&e->running, false);
+    atomic_store(&e->bind_count, 0);
+    emu_engine_destroy(e);
+}
+
+static void stereo_capture_with_quad_output(void)
+{
+    puts("\nStereo capture beside four-channel playback");
+    Engine* e = fixture(true);
+    e->sample_rate = 96000;
+    e->bytes_per_frame = 12;
+    e->input_bytes_per_frame = 6;
+    e->entries_per_ms = 2;
+    e->entries_per_request = 4;
+    e->in_max = 292;  /* 48 stereo S24 frames plus the short-interval header */
+    Request* r = &e->in_requests[0];
+    r->buffer = realloc(r->buffer, 4 * e->in_max);
+    r->frames = realloc(r->frames, 4 * sizeof(*r->frames));
+    assert(r->buffer && r->frames);
+    memset(r->buffer, 0, 4 * e->in_max);
+    emu_feedback_set_nominal(e->feedback, 96000, 500000);
+    for (unsigned i = 0; i < 4; i++) {
+        uint8_t* p = (uint8_t*)r->buffer + i * e->in_max;
+        p[0] = 0x24; p[1] = 0x01; /* packet length, not audio */
+        p[4] = 0xff; p[5] = 0xff; p[6] = 0x7f;
+        p[7] = 0x01; p[8] = 0x00; p[9] = 0x80;
+    }
+    assert(submit_capture(r) == kIOReturnSuccess);
+    complete(r, true, kIOReturnSuccess);
+    check(atomic_load(&e->frames_captured) == 192 && e->in_cursor == 192,
+          "capture counts frames using its six-byte stride, independent of playback's twelve");
+    check(emu_feedback_depth(e->feedback) == 4 && emu_feedback_next(e->feedback, 0) == 48,
+          "each half-millisecond capture packet feeds one correctly sized playback packet");
+    bool decoded = true;
+    for (unsigned i = 0; i < 4; i++) {
+        unsigned slot = i * 48 * EMU_RING_CHANNELS;
+        decoded = decoded && e->in_ring->data[slot] > 0.99f && e->in_ring->data[slot + 1] < -0.99f;
+    }
+    check(decoded, "the stereo decoder skips each short-interval packet header");
+    dispose(e);
+}
+
+static unsigned headphone_opens, headphone_closes, headphone_requests;
+static IOUSBDevRequestTO headphone_request;
+static uint8_t headphone_payload[2];
+static bool headphone_transfer_fails;
+
+static IOReturn fake_headphone_open(void* self)
+{
+    (void)self;
+    headphone_opens++;
+    return kIOReturnSuccess;
+}
+
+static IOReturn fake_headphone_close(void* self)
+{
+    (void)self;
+    headphone_closes++;
+    return kIOReturnSuccess;
+}
+
+static IOReturn fake_headphone_request(void* self, IOUSBDevRequestTO* req)
+{
+    (void)self;
+    headphone_requests++;
+    headphone_request = *req;
+    assert(req->wLength == 2);
+    memcpy(headphone_payload, req->pData, 2);
+    return headphone_transfer_fails ? kIOReturnNotResponding : kIOReturnSuccess;
+}
+
+static void headphone_routing(void)
+{
+    puts("\n0204 headphone source control");
+    static IOUSBDeviceInterface500 vtable;
+    static IOUSBDeviceInterface500* device = &vtable;
+    vtable.USBDeviceOpen = fake_headphone_open;
+    vtable.USBDeviceClose = fake_headphone_close;
+    vtable.DeviceRequestTO = fake_headphone_request;
+    EmuDeviceModel model = { .control_interface = 2, .num_extension_units = 1 };
+    model.extension_units[0] = (EmuExtensionUnit){
+        .unit_id = 37, .extension_code = EMU_XU_DIGITAL_IO_STATUS, .controls = 1u << 3,
+    };
+    Engine* e = emu_engine_create(0x3f19, 0);
+    assert(e);
+    e->device = &device;
+    headphone_opens = headphone_closes = headphone_requests = 0;
+    headphone_transfer_fails = false;
+    check(e->headphone_source == EMU_0204_HEADPHONES_MAIN
+          && emu_engine_set_headphone_source(e, EMU_0204_HEADPHONES_AUX),
+          "headphones default to main and can cache auxiliary while idle");
+    e->requested_rate = 96000;
+    check(set_headphone_source(e, &model)
+          && headphone_request.bmRequestType == 0x21 && headphone_request.bRequest == 0x01
+          && headphone_request.wValue == 0x0400 && headphone_request.wIndex == 0x2502
+          && headphone_payload[0] == 1 && headphone_payload[1] == 2,
+          "auxiliary SET_CUR uses the descriptor's XU and control interface with the two-byte payload");
+    e->requested_rate = 192000;
+    check(set_headphone_source(e, &model) && headphone_payload[1] == 1
+          && e->headphone_source == EMU_0204_HEADPHONES_AUX,
+          "high-rate stereo selects main without overwriting the desired auxiliary route");
+    e->requested_rate = 48000;
+    check(set_headphone_source(e, &model) && headphone_payload[1] == 2
+          && headphone_requests == 3 && headphone_opens == 3 && headphone_closes == 3,
+          "returning below 96 kHz restores auxiliary with one SET and no GET per setup");
+
+    model.extension_units[0].controls = 0;
+    check(!set_headphone_source(e, &model) && headphone_requests == 3,
+          "an unadvertised headphone control is refused before USB access");
+    model.extension_units[0].controls = 1u << 3;
+    headphone_transfer_fails = true;
+    check(!set_headphone_source(e, &model) && headphone_opens == 4 && headphone_closes == 4,
+          "a failed headphone SET is surfaced and still releases the device");
+    atomic_store(&e->running, true);
+    check(!emu_engine_set_headphone_source(e, EMU_0204_HEADPHONES_MAIN)
+          && e->headphone_source == EMU_0204_HEADPHONES_AUX,
+          "the cached headphone route cannot change during a stream");
+    atomic_store(&e->running, false);
+    check(!emu_engine_set_headphone_source(e, 2), "invalid headphone sources are refused");
+    e->device = NULL;
+    emu_engine_destroy(e);
+
+    e = emu_engine_create(0x3f04, 0);
+    assert(e);
+    check(emu_engine_set_headphone_source(e, EMU_0204_HEADPHONES_MAIN)
+          && !emu_engine_set_headphone_source(e, EMU_0204_HEADPHONES_AUX)
+          && set_headphone_source(e, &model) && headphone_requests == 4,
+          "other models accept the default without sending a 0204 vendor control");
+    emu_engine_destroy(e);
+}
+
 int main(void)
 {
     Engine* e = fixture(false);
@@ -424,6 +696,11 @@ int main(void)
     exhausted_retries();
     feedback_drain();
     output_books();
+    paired_alternate_settings();
+    captured_alternate_settings();
+    quad_output_binding();
+    stereo_capture_with_quad_output();
+    headphone_routing();
     printf("\n%u invariant failures.\n", failed);
     return failed ? 1 : 0;
 }

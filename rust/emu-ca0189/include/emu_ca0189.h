@@ -28,6 +28,10 @@ extern "C" {
 #define EMU_SELECTOR_ENABLE_PROCESSING  0x01
 #define EMU_SELECTOR_CLOCK_RATE_SUPPORT 0x02
 #define EMU_SELECTOR_CLOCK_RATE         0x03
+#define EMU_SELECTOR_0204_HEADPHONE_SOURCE 0x04
+
+#define EMU_0204_HEADPHONES_MAIN 0
+#define EMU_0204_HEADPHONES_AUX  1
 
 typedef struct {
     uint8_t  unit_id;
@@ -105,6 +109,20 @@ int32_t emu_setup_get_clock_rate(uint8_t unit_id, uint8_t interface, EmuControlS
 int32_t emu_setup_set_clock_rate(uint8_t unit_id, uint8_t interface, EmuControlSetup* out);
 int32_t emu_setup_get_clock_rate_support(uint8_t unit_id, uint8_t interface,
                                          uint16_t length, EmuControlSetup* out);
+
+/* 0204 only: the caller checks identity and finds the e303 extension unit.
+ * GET_CUR support requires hardware validation; Linux's GET is a cached value.
+ * Setup builders return 0, or -1 for null out. */
+int32_t emu_setup_get_0204_headphone_source(uint8_t unit_id, uint8_t interface,
+                                          EmuControlSetup* out);
+int32_t emu_setup_set_0204_headphone_source(uint8_t unit_id, uint8_t interface,
+                                          EmuControlSetup* out);
+/* Exact known payload -> MAIN/AUX, -1 for null, -2 for unknown/short payload. */
+int32_t emu_0204_headphone_source_decode(const uint8_t* bytes, uint32_t len);
+/* MAIN/AUX + known rate -> 2 bytes; aux above 96 kHz is rejected.
+ * Returns 0, -1 for null out, or -2 for invalid source/rate; no write on error. */
+int32_t emu_0204_headphone_source_encode(uint8_t source, uint32_t sample_rate,
+                                       uint8_t* out);
 
 uint32_t emu_rate_code_to_hz(uint8_t code);
 uint8_t  emu_hz_to_rate_code(uint32_t hz);

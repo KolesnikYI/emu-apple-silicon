@@ -183,6 +183,17 @@ static long long diag(AudioObjectID device, const char* key)
     return value;
 }
 
+static UInt32 stream_channels(AudioObjectID device, bool input)
+{
+    AudioObjectPropertyAddress a = { kAudioStreamPropertyVirtualFormat,
+        kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
+    AudioStreamBasicDescription format = { 0 };
+    UInt32 bytes = 0;
+    gEMUInterface.GetPropertyData(D, device + (input ? kRole_StreamInput : kRole_StreamOutput),
+                                 0, &a, 0, NULL, sizeof format, &bytes, &format);
+    return format.mChannelsPerFrame;
+}
+
 static long long engine_pid(void)
 {
     xpc_object_t msg = xpc_dictionary_create(NULL, NULL, 0);
@@ -194,6 +205,75 @@ static long long engine_pid(void)
     return pid;
 }
 
+/* Observe the fake transport itself, beyond the HAL's cache and the XPC
+ * request. This operation exists only in the hardware-free test engine. */
+static xpc_object_t transport_snapshot(EmuEngine* e)
+{
+    xpc_object_t reply = NULL;
+    if (request(unit_message(e, "test-transport"), 2000, &reply) != kReplyOK || !reply_ok(reply)) {
+        if (reply) xpc_release(reply);
+        return NULL;
+    }
+    return reply;
+}
+
+static void check_transport_route(AudioObjectID device, uint32_t rate, uint32_t desired)
+{
+    Device* dev = device_for_object(device, NULL);
+    xpc_object_t snapshot = dev ? transport_snapshot(dev->engine) : NULL;
+    uint32_t effective = rate > 96000 ? 0 : desired;
+    check(snapshot && xpc_dictionary_get_bool(snapshot, "running") &&
+          xpc_dictionary_get_uint64(snapshot, "rate") == rate &&
+          xpc_dictionary_get_uint64(snapshot, "output_channels") == emu_output_channels(0x3f19, rate) &&
+          xpc_dictionary_get_uint64(snapshot, "headphone_source") == desired &&
+          xpc_dictionary_get_uint64(snapshot, "effective_headphone_source") == effective,
+          "the transport received %s over XPC and applies %s at %u Hz",
+          desired ? "Aux" : "Main", effective ? "Aux" : "Main", rate);
+    if (snapshot) xpc_release(snapshot);
+}
+
+static void refuse_start(AudioObjectID device, uint32_t channels, uint32_t rate,
+                          uint32_t source, const char* expected_error)
+{
+    Device* dev = device_for_object(device, NULL);
+    EmuEngine* e = dev ? dev->engine : NULL;
+    if (!e) { check(false, "a proxy exists for start validation"); return; }
+    pthread_mutex_lock(&e->control);
+    bool opened = ensure_open(e);
+    EmuShared* shm = atomic_load(&e->shm);
+    if (!opened || !shm) {
+        check(false, "a shared region is open for start validation");
+        pthread_mutex_unlock(&e->control);
+        return;
+    }
+    xpc_object_t before = transport_snapshot(e);
+    uint64_t starts = before ? xpc_dictionary_get_uint64(before, "starts") : UINT64_MAX;
+    if (before) xpc_release(before);
+    uint32_t saved_channels = shm->output_channels;
+    shm->output_channels = channels;       /* this test has no running IO */
+    uint64_t generation = atomic_fetch_add(&shm->generation, 1) + 1;
+    xpc_object_t msg = unit_message(e, "start");
+    xpc_dictionary_set_uint64(msg, "generation", generation);
+    xpc_dictionary_set_uint64(msg, "rate", rate);
+    xpc_dictionary_set_uint64(msg, "safety_us", 4000);
+    xpc_dictionary_set_bool(msg, "with_input", true);
+    xpc_dictionary_set_uint64(msg, "headphone_source", source);
+    xpc_object_t reply = NULL;
+    ReplyStatus status = request(msg, 2000, &reply);
+    const char* error = reply ? xpc_dictionary_get_string(reply, "error") : NULL;
+    check(status == kReplyOK && !reply_ok(reply) && error && strcmp(error, expected_error) == 0,
+          "%04x: %u Hz / %u channels / source %u is refused (%s)",
+          e->product, rate, channels, source, error ? error : "no reply");
+    if (reply) xpc_release(reply);
+    xpc_object_t after = transport_snapshot(e);
+    check(after && starts != UINT64_MAX && xpc_dictionary_get_uint64(after, "starts") == starts &&
+          !xpc_dictionary_get_bool(after, "running") && atomic_load(&shm->engine_state) == EMU_SHARED_IDLE,
+          "the refusal never starts the transport or its pump");
+    if (after) xpc_release(after);
+    shm->output_channels = saved_channels;
+    pthread_mutex_unlock(&e->control);
+}
+
 /* --- a Core Audio IO thread, more or less ----------------------------------- */
 
 typedef struct {
@@ -203,6 +283,7 @@ typedef struct {
     double   seconds;
     uint32_t salt;
     float    gain;
+    uint32_t output_channels;
 
     uint64_t cycles, checked, exact, silent, wrong;
     double   zts_max_ms;
@@ -263,11 +344,22 @@ static void io_thread_policy(double period_seconds)
 static void* io_thread(void* arg)
 {
     IoRun* r = (IoRun*)arg;
+    AudioStreamBasicDescription format = { 0 };
+    AudioObjectPropertyAddress address = { kAudioStreamPropertyVirtualFormat,
+        kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
+    UInt32 format_bytes = 0;
+    if (gEMUInterface.GetPropertyData(D, r->dev + kRole_StreamOutput, 0, &address,
+            0, NULL, sizeof format, &format_bytes, &format) != 0 ||
+            (format.mChannelsPerFrame != 2 && format.mChannelsPerFrame != 4)) {
+        r->zts_failed = true;
+        return NULL;
+    }
+    r->output_channels = format.mChannelsPerFrame;
     io_thread_policy((double)r->buffer / r->rate);
     double ticks_per_frame = ticks_per_second() / r->rate;
     uint32_t out_safety = u32(r->dev, kAudioDevicePropertySafetyOffset, kAudioObjectPropertyScopeOutput);
     uint32_t in_safety  = u32(r->dev, kAudioDevicePropertySafetyOffset, kAudioObjectPropertyScopeInput);
-    float out[4096 * 2], in[4096 * 2];
+    float out[4096 * EMU_MAX_OUTPUT_CHANNELS], in[4096 * 2];
     AudioServerPlugInIOCycleInfo cycle;
     memset(&cycle, 0, sizeof cycle);
 
@@ -287,8 +379,15 @@ static void* io_thread(void* arg)
 
         uint64_t out_pos = f + out_safety + r->buffer;
         for (uint32_t i = 0; i < r->buffer; i++) {
-            out[i * 2]     = pattern(out_pos + i, 0, r->salt);
-            out[i * 2 + 1] = pattern(out_pos + i, 1, r->salt);
+            float* frame = out + (size_t)i * r->output_channels;
+            frame[0] = pattern(out_pos + i, 0, r->salt);
+            frame[1] = pattern(out_pos + i, 1, r->salt);
+            if (r->output_channels == 4) {
+                /* The fake device checks these after packing, while only
+                 * channels 1/2 are returned through the stereo capture ring. */
+                frame[2] = -frame[0];
+                frame[3] = -frame[1];
+            }
         }
         cycle.mOutputTime.mSampleTime = (Float64)out_pos;
         gEMUInterface.DoIOOperation(D, r->dev, r->dev + kRole_StreamOutput, 0,
@@ -368,6 +467,28 @@ static void write_bus(const char* text)
 
 #define BUS_TRACKER "3f0a 14100000 E-MU-C7-3F0A-FAKE0001\n"
 #define BUS_0404    "3f04 14200000 E-MU-69-3F04-FAKE0002\n"
+#define BUS_0204    "3f19 14300000 E-MU-3F19-FAKE0003\n"
+
+static void quad_run(AudioObjectID device, uint32_t rate, uint32_t buffer,
+                     double seconds, uint32_t salt, float gain, uint32_t source)
+{
+    check(gEMUInterface.StartIO(D, device, 1) == 0, "0204 starts at %u Hz", rate);
+    check_transport_route(device, rate, source);
+    Device* dev = device_for_object(device, NULL);
+    EmuShared* shm = dev && dev->engine ? atomic_load(&dev->engine->shm) : NULL;
+    check(shm && shm->output_channels == 4 && shm->channels == 2,
+          "the shared region carries four playback channels and stereo capture");
+    IoRun r = run_io(device, rate, buffer, seconds, salt, gain);
+    report("0204 four-output / stereo-input", &r);
+    /* The fake device's test-only feedback seam counts non-silent quad
+     * frames and checks packed 3/4 == negative 1/2 after transmission. The
+     * stereo capture comparison above cannot inspect those auxiliary bytes. */
+    bool delivered = WAIT_FOR(diag(device, "feedbackPackets") > (long long)(r.checked * 8 / 10), 1.0);
+    check(delivered && r.checked > 0 && diag(device, "feedbackErrors") == 0,
+          "auxiliary samples reached the other process with correct gain and frame stride (%lld frames, %lld wrong)",
+          diag(device, "feedbackPackets"), diag(device, "feedbackErrors"));
+    check(gEMUInterface.StopIO(D, device, 1) == 0, "0204 stops");
+}
 
 static int mode_main(void)
 {
@@ -767,6 +888,111 @@ static int mode_main(void)
         gEMUInterface.StopIO(D, tracker, 1);
     }
 
+    printf("0204: four playback channels, two capture channels\n");
+    write_bus(BUS_TRACKER BUS_0404 BUS_0204);
+    check(WAIT_FOR(device_list(NULL) == 3, 3.0), "the 0204 appears alongside the two stereo models");
+    AudioObjectID emu0204 = DEVICE_OBJECT_BASE + 2 * DEVICE_OBJECT_STRIDE;
+    get_string(emu0204, kAudioObjectPropertyName, text, sizeof text);
+    check(strcmp(text, "E-MU 0204 USB") == 0 && stream_channels(emu0204, true) == 2 &&
+          stream_channels(emu0204, false) == 4, "0204 publishes asymmetric 2-in / 4-out at 48 kHz");
+    printf("XPC start validation, before touching the transport\n");
+    refuse_start(tracker, 4, 48000, 0, "output channel count does not match rate");
+    refuse_start(tracker, 2, 48000, 1, "bad headphone source");
+    refuse_start(emu0204, 2, 48000, 0, "output channel count does not match rate");
+    refuse_start(emu0204, 4, 192000, 0, "output channel count does not match rate");
+    refuse_start(emu0204, 4, 48000, 2, "bad headphone source");
+    refuse_start(emu0204, 4, 12345, 0, "bad parameters");
+
+    quad_run(emu0204, 48000, 128, 1.0, 81, 1.0f, 0);
+    check(set_string(emu0204, kEMUProperty_HeadphoneSource, "aux") == 0, "select Aux while idle");
+    set_volume(emu0204, 0.5f);
+    set_rate(emu0204, 96000);
+    quad_run(emu0204, 96000, 512, 0.5, 82, 0.125f, 1);
+    set_rate(emu0204, 192000);
+    check(stream_channels(emu0204, true) == 2 && stream_channels(emu0204, false) == 2,
+          "192 kHz withdraws the auxiliary pair and keeps stereo capture");
+    check(gEMUInterface.StartIO(D, emu0204, 1) == 0, "0204 stereo high-rate session starts");
+    check_transport_route(emu0204, 192000, 1);
+    IoRun high = run_io(emu0204, 192000, 512, 0.3, 83, 0.125f);
+    report("0204 stereo at 192 kHz", &high);
+    Device* quad = device_for_object(emu0204, NULL);
+    EmuShared* stereo = quad && quad->engine ? atomic_load(&quad->engine->shm) : NULL;
+    check(stereo && stereo->output_channels == 2, "a new session changes shared playback stride back to two");
+    gEMUInterface.StopIO(D, emu0204, 1);
+    set_rate(emu0204, 48000);
+    check(stream_channels(emu0204, false) == 4, "returning to 48 kHz restores four outputs");
+    get_string(emu0204, kEMUProperty_HeadphoneSource, text, sizeof text);
+    check(strcmp(text, "aux") == 0, "returning to 48 kHz restores the cached Aux choice");
+    quad_run(emu0204, 48000, 128, 0.5, 84, 0.125f, 1);
+
+    printf("0204: stride change after an autonomous transport failure\n");
+    check(gEMUInterface.StartIO(D, emu0204, 1) == 0, "0204 starts with Aux selected");
+    check_transport_route(emu0204, 48000, 1);
+    check(set_string(emu0204, kEMUProperty_FaultInject, "persistent") == 0, "inject a 0204 transport failure");
+    check(WAIT_FOR(!emu_engine_running(quad->engine), 3.0) &&
+          atomic_load(&stereo->engine_state) == EMU_SHARED_IDLE,
+          "the failure event reaches the HAL after the previous pump has stopped");
+    gEMUInterface.StopIO(D, emu0204, 1);
+    check(set_string(emu0204, kEMUProperty_FaultInject, "none") == 0, "clear the 0204 fault");
+    set_rate(emu0204, 192000);
+    check(gEMUInterface.StartIO(D, emu0204, 1) == 0, "a new stereo session starts after the quad failure");
+    check_transport_route(emu0204, 192000, 1);
+    high = run_io(emu0204, 192000, 512, 0.3, 85, 0.125f);
+    report("0204 stereo after a failed quad session", &high);
+    gEMUInterface.StopIO(D, emu0204, 1);
+    set_rate(emu0204, 48000);
+    quad_run(emu0204, 48000, 128, 0.5, 86, 0.125f, 1);
+
+    printf("0204: Aux survives an engine replacement\n");
+    {
+        uint64_t epoch = atomic_load(&gEpoch);
+        xpc_object_t msg = xpc_dictionary_create(NULL, NULL, 0);
+        xpc_dictionary_set_string(msg, "op", "shutdown");
+        xpc_object_t reply = NULL;
+        check(request(msg, 2000, &reply) == kReplyOK && reply_ok(reply),
+              "the idle test engine acknowledges shutdown");
+        if (reply) xpc_release(reply);
+        /* Deliver an old grace timer explicitly during this new outage;
+         * its real ten-second deadline need not happen to line up with it. */
+        bool disconnected = WAIT_FOR(atomic_load(&gEpoch) == 0, 3.0);
+        __block bool inventory_kept = false;
+        dispatch_sync(gQueue, ^{
+            bool in_outage = atomic_load(&gEpoch) == 0;
+            expire_inventory_on_queue(epoch - 1);
+            inventory_kept = in_outage && gUnitCount == 3;
+        });
+        check(disconnected && inventory_kept,
+              "a grace timer from an earlier outage cannot withdraw devices during this one");
+        check(WAIT_FOR(atomic_load(&gEpoch) != 0 && atomic_load(&gEpoch) != epoch, 15.0),
+              "the HAL connects to a replacement engine");
+        get_string(emu0204, kEMUProperty_HeadphoneSource, text, sizeof text);
+        check(strcmp(text, "aux") == 0, "the HAL retains its Aux setting");
+        quad_run(emu0204, 48000, 128, 0.5, 87, 0.125f, 1);
+    }
+
+    printf("0204: an unconfirmed stop cannot reuse its shared geometry\n");
+    check(gEMUInterface.StartIO(D, emu0204, 1) == 0, "0204 starts a quad session");
+    {
+        EmuShared* old_region = atomic_load(&quad->engine->shm);
+        uint32_t retired = atomic_load(&gRetiredRegions);
+        /* Make the service refuse this stop while its old pump is alive.
+         * The proxy must treat that reply as unconfirmed, just as a timeout. */
+        atomic_fetch_add(&quad->engine->generation, 1);
+        check(gEMUInterface.StopIO(D, emu0204, 1) == 0 && atomic_load(&quad->engine->tainted),
+              "a refused stop marks the region unsafe to reuse");
+        xpc_object_t snapshot = transport_snapshot(quad->engine);
+        check(snapshot && xpc_dictionary_get_bool(snapshot, "running"), "the old transport still holds that region");
+        if (snapshot) xpc_release(snapshot);
+        set_rate(emu0204, 192000);
+        check(gEMUInterface.StartIO(D, emu0204, 1) == 0 &&
+              atomic_load(&quad->engine->shm) != old_region && atomic_load(&gRetiredRegions) == retired + 1,
+              "changing to stereo starts on a fresh region and retires the unconfirmed one");
+        check_transport_route(emu0204, 192000, 1);
+        high = run_io(emu0204, 192000, 512, 0.3, 88, 0.125f);
+        report("0204 stereo after an unconfirmed stop", &high);
+        gEMUInterface.StopIO(D, emu0204, 1);
+    }
+
     printf("Everything unplugged\n");
     write_bus("");
     check(WAIT_FOR(device_list(NULL) == 0, 3.0), "nothing is published");
@@ -777,7 +1003,7 @@ static int mode_main(void)
  * the shared region driven directly, the consumer exactly as the pump drives
  * it. What it must never do is hand the engine, for one sample time, the
  * frames published for another. */
-static float tag(uint64_t frame, unsigned ch) { return (float)(frame * 2 + ch + 1); }
+static float tag(uint64_t frame, unsigned ch) { return (float)(frame * 4 + ch + 1); }
 
 static unsigned drain(EmuShared* s, uint64_t* frames_out)
 {
@@ -785,8 +1011,9 @@ static unsigned drain(EmuShared* s, uint64_t* frames_out)
     EmuWriteRecord r;
     while (emu_shared_peek(s, &r)) {
         for (uint32_t i = 0; i < r.count; i++) {
-            const float* f = &s->play[(size_t)((r.at + i) & EMU_RING_MASK) * EMU_RING_CHANNELS];
-            if (f[0] != tag(r.pos + i, 0) || f[1] != tag(r.pos + i, 1)) wrong++;
+            const float* f = &s->play[(size_t)((r.at + i) & EMU_RING_MASK) * s->output_channels];
+            for (uint32_t ch = 0; ch < s->output_channels; ch++)
+                if (f[ch] != tag(r.pos + i, ch)) wrong++;
         }
         *frames_out += r.count;
         emu_shared_done(s, &r);
@@ -796,21 +1023,29 @@ static unsigned drain(EmuShared* s, uint64_t* frames_out)
 
 static void put(EmuShared* s, uint64_t pos, uint32_t count)
 {
-    static float buffer[(EMU_SHARED_MAX_IO + 1) * 2];   /* one past the limit, for the refusal */
-    for (uint32_t i = 0; i < count; i++) {
-        buffer[i * 2] = tag(pos + i, 0);
-        buffer[i * 2 + 1] = tag(pos + i, 1);
-    }
+    /* One past the frame limit, for the refusal, at the widest output stride. */
+    static float buffer[(EMU_SHARED_MAX_IO + 1) * EMU_MAX_OUTPUT_CHANNELS];
+    for (uint32_t i = 0; i < count; i++)
+        for (uint32_t ch = 0; ch < s->output_channels; ch++)
+            buffer[i * s->output_channels + ch] = tag(pos + i, ch);
     emu_shared_write(s, buffer, count, pos);
 }
 
-static int mode_shared(void)
+static int shared_channels(uint32_t channels)
 {
-    printf("The shared playback store\n");
+    printf("The shared playback store: %u output channels, stereo capture\n", channels);
     EmuShared* s = NULL;
     if (posix_memalign((void**)&s, 16384, sizeof *s) != 0) return 1;
-    emu_shared_init(s, sizeof *s);
+    if (channels == 2) emu_shared_init(s, sizeof *s);
+    else emu_shared_init_channels(s, sizeof *s, channels);
     check(emu_shared_valid(s, sizeof *s), "a fresh region validates");
+    check(s->output_channels == channels && s->channels == 2,
+          "output geometry is %u channels while capture stays stereo", channels);
+    s->output_channels = 3;
+    check(!emu_shared_valid(s, sizeof *s), "a three-channel playback region is refused");
+    s->output_channels = 8;
+    check(!emu_shared_valid(s, sizeof *s), "a playback stride beyond the allocation is refused");
+    s->output_channels = channels;
 
     /* The pump has not run yet and Core Audio keeps writing: 65 cycles of
      * 512 frames is 512 more than the store holds. */
@@ -880,6 +1115,12 @@ static int mode_shared(void)
     check(atomic_load(&s->hal_oversize) == 1, "an oversized write is refused");
     free(s);
     return 0;
+}
+
+static int mode_shared(void)
+{
+    if (shared_channels(2) != 0) return 1;
+    return shared_channels(4);
 }
 
 /* An engine that is there and speaks another ABI: nothing is published, and

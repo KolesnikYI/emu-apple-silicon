@@ -1,0 +1,9 @@
+building the engine
+  signing ad-hoc (no Apple Development certificate found)
+engine     pid 13083 -> 15020
+           0.2.0 (git 0269500-dirty) -> 0.2.0 (git 0269500-dirty)
+coreaudiod pid 13107 -> 13107
+HAL host   pid 13118 -> 13118
+engine replaced; Core Audio and the HAL were not restarted.
+A device that was streaming is offline until its client reopens it;
+  EMU_DEVICE=<id> build/bin/hal-check fault none   brings it back at once.

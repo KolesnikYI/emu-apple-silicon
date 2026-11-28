@@ -395,6 +395,39 @@ static void print_version(AudioObjectID device)
     }
 }
 
+static int headphone_source(AudioObjectID device, const char* wanted)
+{
+    AudioObjectPropertyAddress address = {
+        'emuH', kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain
+    };
+    if (wanted) {
+        if (strcmp(wanted, "main") && strcmp(wanted, "aux")) {
+            fprintf(stderr, "error: headphones source must be main or aux\n");
+            return 2;
+        }
+        CFStringRef value = CFStringCreateWithCString(NULL, wanted, kCFStringEncodingUTF8);
+        if (!value) return 1;
+        OSStatus status = AudioObjectSetPropertyData(device, &address, 0, NULL, sizeof value, &value);
+        CFRelease(value);
+        if (status != noErr) {
+            fprintf(stderr, "error: headphone source rejected (0x%x); use an idle 0204, aux at <=96 kHz\n", status);
+            return 1;
+        }
+    }
+    CFStringRef value = NULL;
+    UInt32 bytes = sizeof value;
+    if (AudioObjectGetPropertyData(device, &address, 0, NULL, &bytes, &value) || !value) {
+        fprintf(stderr, "error: headphone source control is unavailable\n");
+        return 1;
+    }
+    char text[32] = {0};
+    CFStringGetCString(value, text, sizeof text, kCFStringEncodingUTF8);
+    CFRelease(value);
+    printf("headphones: %s (%s); applied at the next stream start\n", text,
+           strcmp(text, "aux") == 0 ? "outputs 3/4" : "outputs 1/2");
+    return 0;
+}
+
 static void usage(void)
 {
     fprintf(stderr,
@@ -406,6 +439,7 @@ static void usage(void)
         "       hal-check safety <us>           set it; effective at the next stream start\n"
         "       hal-check input                 show whether capture is opened\n"
         "       hal-check input auto|on|off     switch it; a running stream restarts\n"
+        "       hal-check headphones [main|aux]  0204 headphone pair; set while idle\n"
         "       hal-check fault                 show the injected fault, if any\n"
         "       hal-check fault transient       fail a few submissions; expect a rebuild\n"
         "       hal-check fault persistent      fail everything; expect the device to die\n"
@@ -436,6 +470,9 @@ int main(int argc, char** argv)
         }
         if (strcmp(argv[1], "input") == 0) {
             return input_mode(device, argc > 2 ? argv[2] : NULL);
+        }
+        if (strcmp(argv[1], "headphones") == 0) {
+            return headphone_source(device, argc > 2 ? argv[2] : NULL);
         }
         usage();
         return 2;

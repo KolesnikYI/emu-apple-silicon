@@ -174,6 +174,10 @@ static void* pump_thread(void* arg)
 
     uint64_t interval = (uint64_t)(EMU_PUMP_INTERVAL_US * 1000.0 * gTicksPerNs);
     uint64_t next = mach_absolute_time() + interval;
+    /* Start validates this session's geometry before creating the pump. Keep
+     * its stride fixed until unit_stop joins us, even if the peer corrupts or
+     * prematurely edits the shared header. */
+    uint32_t output_channels = emu_shared_output_channels(s);
     uint32_t gain_bits = 0;
     bool     gain_known = false;
     uint64_t last_frames = UINT64_MAX, last_host = UINT64_MAX;
@@ -208,7 +212,7 @@ static void* pump_thread(void* arg)
             uint32_t slot  = (uint32_t)(r.at & EMU_RING_MASK);
             uint32_t first = EMU_RING_FRAMES - slot;
             if (first > r.count) first = r.count;
-            emu_engine_write_output(e, &s->play[(size_t)slot * EMU_RING_CHANNELS], first, r.pos);
+            emu_engine_write_output(e, &s->play[(size_t)slot * output_channels], first, r.pos);
             if (first < r.count)
                 emu_engine_write_output(e, &s->play[0], r.count - first, r.pos + first);
             emu_shared_done(s, &r);
@@ -320,10 +324,14 @@ static bool rate_supported(uint64_t rate)
 }
 
 static const char* unit_start(Unit* u, uint64_t generation, uint64_t rate, uint64_t safety_us,
-                              bool with_input)
+                              bool with_input, uint64_t headphone_source)
 {
     if (!u->shm) return "not open";
     if (!rate_supported(rate) || safety_us > EMU_OUTPUT_SAFETY_MAX_US) return "bad parameters";
+    if (headphone_source > 1 || (u->product != 0x3f19 && headphone_source != 0))
+        return "bad headphone source";
+    if (u->shm->output_channels != emu_output_channels(u->product, (uint32_t)rate))
+        return "output channel count does not match rate";
     if (u->running && u->generation == generation) return NULL;
     /* The HAL names the session it is starting; anything else is a message
      * from a session that has since been replaced. */
@@ -341,7 +349,8 @@ static const char* unit_start(Unit* u, uint64_t generation, uint64_t rate, uint6
     bool gain_known = false;
     apply_gain(u->engine, s, &gain_bits, &gain_known);
 
-    if (!emu_engine_start(u->engine, (uint32_t)rate, (uint32_t)safety_us, with_input))
+    if (!emu_engine_set_headphone_source(u->engine, (uint32_t)headphone_source) ||
+        !emu_engine_start(u->engine, (uint32_t)rate, (uint32_t)safety_us, with_input))
         return "device did not start";
 
     uint64_t frames = 0, host = 0;
@@ -552,6 +561,12 @@ static void reply_and_release(xpc_connection_t peer, xpc_object_t reply, const c
     xpc_release(reply);
 }
 
+#ifdef EMU_ENGINE_TEST_HOOKS
+/* Implemented only by fake-transport.c; observes the transport behind XPC
+ * without adding fields to the production shared ABI or diagnostics. */
+extern void emu_engine_test_describe(EmuEngine* engine, xpc_object_t reply);
+#endif
+
 static void handle_unit_op(xpc_connection_t peer, xpc_object_t msg, xpc_object_t reply, const char* op)
 {
     Unit* u = find_unit(xpc_dictionary_get_uint64(msg, "product"),
@@ -571,7 +586,8 @@ static void handle_unit_op(xpc_connection_t peer, xpc_object_t msg, xpc_object_t
             uint64_t generation = xpc_dictionary_get_uint64(msg, "generation");
             error = unit_start(u, generation, xpc_dictionary_get_uint64(msg, "rate"),
                                xpc_dictionary_get_uint64(msg, "safety_us"),
-                               xpc_dictionary_get_bool(msg, "with_input"));
+                               xpc_dictionary_get_bool(msg, "with_input"),
+                               xpc_dictionary_get_uint64(msg, "headphone_source"));
             xpc_dictionary_set_uint64(reply, "generation", generation);
         } else if (strcmp(op, "stop") == 0) {
             /* A stop for a session that is no longer the current one must
@@ -599,6 +615,10 @@ static void handle_unit_op(xpc_connection_t peer, xpc_object_t msg, xpc_object_t
                 emu_engine_inject_fault(u->engine, (EmuFaultMode)mode);
                 unit_publish_stats(u);
             }
+#ifdef EMU_ENGINE_TEST_HOOKS
+        } else if (strcmp(op, "test-transport") == 0) {
+            emu_engine_test_describe(u->engine, reply);
+#endif
         } else {
             error = "unknown operation";
         }

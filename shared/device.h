@@ -47,6 +47,15 @@ static const EmuDeviceIdentity kEmuDevices[] = {
  * selected with EMU_PRODUCT. The HAL publishes every attached supported unit. */
 #define EMU_DEFAULT_PRODUCT_ID 0x3f0a
 
+#define EMU_MAX_OUTPUT_CHANNELS 4u
+
+/* The 0204's independent headphone pair is available through 96 kHz.
+ * Capture stays stereo. Other models retain their qualified stereo modes. */
+static inline uint32_t emu_output_channels(uint16_t product_id, uint32_t rate)
+{
+    return product_id == 0x3f19 && rate <= 96000 ? 4u : 2u;
+}
+
 static inline const EmuDeviceIdentity* emu_device_for_product(uint16_t product_id)
 {
     for (unsigned i = 0; i < EMU_DEVICE_COUNT; i++) {

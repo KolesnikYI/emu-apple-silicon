@@ -1,0 +1,68 @@
+{
+  "date": "2026-11-28",
+  "timezone": "Europe/Moscow",
+  "checkpoint": "0204 quad implementation, hardware-free validation",
+  "base_revision": "9a97cedb0f462ab9cfed0f36e3b631cd2376608f",
+  "worktree": "uncommitted changes on develop-0204",
+  "tested_abi": 3,
+  "hardware_tested": false,
+  "commands": [
+    {
+      "command": "make MODE=two-part BUILD=build/0204-checkpoint test",
+      "exit_code": 0,
+      "log": "test.log"
+    },
+    {
+      "command": "make MODE=two-part BUILD=build/0204-checkpoint all test-build",
+      "exit_code": 0,
+      "log": "two-part-build.log"
+    },
+    {
+      "command": "make MODE=one-part BUILD=build/0204-release",
+      "exit_code": 0,
+      "log": "one-part-build.log"
+    },
+    {
+      "command": "make test-regression test-split SANITIZE='-fsanitize=address,undefined -g' BUILD=build/0204-checkpoint-sanitize",
+      "exit_code": 0,
+      "log": "c-sanitize.log"
+    }
+  ],
+  "counts": {
+    "rust_tests": 84,
+    "analyser_checks": 15,
+    "loopback_routing_checks": 64,
+    "split_phases": [
+      "shared",
+      "main",
+      "abi",
+      "absent"
+    ]
+  },
+  "source_sha256": {
+    "Makefile": "256423b2e3c7da0bdd3276d65aa4dab5729c16a401f7628dc90bc2ac14b923f4",
+    "driver/engine_remote.c": "de716d46a16a5260c819d6f97afce29111ada1e10909061d169de3c07cbf2d75",
+    "driver/engine_service.c": "f60ffd956487c78887984bbdd07b8202887e0e570bb5cfc33d327f16478f822b",
+    "driver/engine_shared.h": "83129280ef8a4695983fad807cb49951b8e9b247ac2fdb125c77ca65aba068f3",
+    "driver/plugin.c": "fee59b98e64ae41468af4f53054f70d5fe3f3ce7bc39f4c8d77cbd640b7fb8fe",
+    "driver/ring.h": "0c89a2ec134df19ec5c846d82bad0db8acd7e14b314badb37d4e931ae7c441bb",
+    "driver/usb_engine.c": "a8028b05025fea334b3fbe3ed0489dd91c96fb083ce297b4d308ed211af044f4",
+    "driver/usb_engine.h": "5011dd517f8bc4df8d873ca4ab6eb0e73ea66f988fa480be9ee13b2b8ecb66a4",
+    "rust/emu-ca0189/include/emu_ca0189.h": "5d844ab53d9732c53423c02a3a1e37ef128fd0ee23db5b7edb3510b77e5c95af",
+    "rust/emu-ca0189/src/ffi.rs": "1bd4f6fb99846f3d67c83cfa2708c80d1f2c02c69f0b422cd74eca8ad8c68954",
+    "rust/emu-ca0189/src/protocol.rs": "31899ff13e615e663d5992068ebb04b1a2a431c35f12e52144ad6a331fb36f34",
+    "rust/emu-ca0189/tests/headphone_tests.rs": "adb16c2067931a8290ae7913147951f0e45fc453ac46ae10a07423d3c7b57059",
+    "shared/device.h": "92a22efe59ed937e09e9766f96e742a137960aa398b2fdf9f6cdf87bfdcd1a9e",
+    "tests/regression/fake-transport.c": "1ee50bb0d9c1ddc3aaf944200b3596ead9dc8f01eed777b761dd774084cf983d",
+    "tests/regression/hal-surface-test.c": "4c4c009ab1f4648538a9e56aa0f8043a38cf52db95fdb5fdb31f43c318358ff1",
+    "tests/regression/hal-surface.expected": "befba5d556d07db72edfbb6a6d64f879487b2538ab6a19f9d3541e23b346fbd6",
+    "tests/regression/loopback-routing-test.c": "c6e61ba05f79f333b8d88749cb02aaa0e6e55b0ca20ec2297ed1c0220c7e9563",
+    "tests/regression/split-engine-test.c": "97d74b0a1bee1e773187d38ddac507960d32a2b9f55a792356e10f9e73cafca2",
+    "tests/regression/usb-abort-test.c": "c27b3b7eee644f5ec3b1318aa813f42ae811e26a2576cfd55b6e6d0710654654",
+    "tools/emu-probe/main.c": "1b996b25f727b8f5589832133f8333a33a5b9f2556dc42fe5cdd6ba2e4b289cb",
+    "tools/hal-check/main.c": "c7c2dbc7cc7ee0b783d90e7e6c9a3bb6abf5a9678ab24c50adb8adb70cfbaa67",
+    "tools/hal-loopback/main.c": "e32401484ae5680d382d05961bf7a678efe075e08745c215d296a15c4311bf2d"
+  },
+  "formatting": "git diff --check passed; cargo fmt --check reports existing formatting differences, including unchanged HEAD clock.rs; new headphone_tests.rs passes rustfmt --check",
+  "deployment": "Not installed or reloaded; live engine remains ABI 2, PID 15020, HAL PID 13118"
+}

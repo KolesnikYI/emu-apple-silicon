@@ -1,0 +1,4 @@
+EMU_PRODUCT=3f19: asking for 3f19
+note: E-MU 0204 USB has not been verified against this driver
+clock rate extension unit: id 12 on interface 0
+current rate: code 1  = 48000 Hz

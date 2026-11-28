@@ -1,0 +1,44 @@
+EMU_PRODUCT=3f19: asking for 3f19
+note: E-MU 0204 USB has not been verified against this driver
+clock already at 48000 Hz (code 1)
+duplex: 48000 Hz, 1.00 ms interval, 48 frames nominal
+        playback iface 1 alt 3, pipe 1, wMaxPacketSize 294
+        capture  iface 2 alt 3, pipe 1, wMaxPacketSize 294
+        1 entries/ms, 8 entries per 8 ms request, 64 ms of schedule in flight
+        feedback iface 1 pipe 2, wMaxPacketSize 4, bInterval 4
+        generating 440 Hz sine at 0% amplitude
+        streaming for 6000 ms...
+
+Duplex results (after 2000 ms settling)
+  capture   3984 packets over 3984 intervals, 191232 frames
+            48.0000 frames/interval, 48.0000 per delivered packet, 0 empty
+  playback  3984 packets, 191232 frames, 48.0000 frames/entry (1.00 ms)
+
+  capture rate    48000.00 Hz (+0.0 ppm)
+  playback rate   48000.00 Hz (+0.0 ppm)
+  tracking error  +0.0 ppm (playback vs capture)
+
+  playback entry status
+    0x00000000  success                  5984
+    0xe00002eb  kIOReturnAborted         8
+  first playback entry: req=288 act=288, buffer starts: 00 00 00 00 00 00 00 00 00 00 00 00
+
+  explicit feedback endpoint
+    124 values, 3868 silent intervals, 0 errors, 0 odd length
+    raw  min 0x00300000  max 0x00300000  last 0x00300000  0 changes
+    mean 48.0000 in Q16.16 units
+    as frames per 1.00 ms service interval -> 48000.00 Hz (+0.0 ppm)
+    as frames per millisecond              -> 48000.00 Hz (+0.0 ppm)
+    corrected for the 64000 scaling -> 48.0000 frames, 48000.00 Hz (+0.0 ppm)
+    capture measured 48.0000 frames per interval
+    first values: 0x00300000 0x00300000 0x00300000 0x00300000 0x00300000 0x00300000 0x00300000 0x00300000 0x00300000 0x00300000 0x00300000 0x00300000 0x00300000 0x00300000 0x00300000 0x00300000
+
+  feedback starved   72
+  feedback overflow  0
+  max queue depth    16
+  capture errors     0
+  playback errors    0
+  short writes       0
+  resyncs            0
+
+  STABLE: playback tracked capture with no errors

@@ -95,6 +95,9 @@ device object 7
   host: configuration change requested object=2 action=192000
   192000 | 459 / 421 | 960 / 768
   host: configuration change requested object=2 action=48000
+== rate notifications, 0404 USB
+  host: configuration change requested object=7 action=192000
+  host: configuration change requested object=7 action=48000
 == output safety offset 'emuS', Tracker Pre
   host: changed object=2 saft/outp emuS/glob
   asked 1000 us: output safety 192 frames at 48000
@@ -244,7 +247,7 @@ device object 7
   engine: destroy product=3f04
   host: changed object=1 dev#/glob ownd/glob
   device list: (none)
-== 0204 USB stereo discovery
+== 0204 USB asymmetric discovery
   engine: create product=3f19 location=14400000
   host: changed object=1 dev#/glob ownd/glob
   host: changed object=2 lnam/glob
@@ -254,11 +257,36 @@ device object 7
   streams input: 3
   streams output: 4
   input format: lpcm 48000 Hz flags=0x9 2 ch 32 bits 8 bytes/frame
-  output format: lpcm 48000 Hz flags=0x9 2 ch 32 bits 8 bytes/frame
+  output format: lpcm 48000 Hz flags=0x9 4 ch 32 bits 16 bytes/frame
+  input available formats: 44100/2 48000/2 88200/2 96000/2 176400/2 192000/2
+  output available formats: 44100/4 48000/4 88200/4 96000/4 176400/2 192000/2
   available rates: 44100 48000 88200 96000 176400 192000
+  headphone source: main
+  host: changed object=2 emuH/glob
   engine: start product=3f19 rate=48000 safety_us=4000 input=1
   engine: gain product=3f19 1.000000
   engine: stop product=3f19
+  host: configuration change requested object=2 action=96000
+  host: configuration change requested object=2 action=192000
+  host: changed object=4 sfmt/glob pft /glob
+  host: changed object=2 stm#/outp
+  host: changed object=2 emuH/glob
+  high-rate input: lpcm 192000 Hz flags=0x9 2 ch 32 bits 8 bytes/frame
+  high-rate output: lpcm 192000 Hz flags=0x9 2 ch 32 bits 8 bytes/frame
+  host: configuration change requested object=2 action=176400
+  host: configuration change requested object=2 action=96000
+  host: changed object=4 sfmt/glob pft /glob
+  host: changed object=2 stm#/outp
+  host: changed object=2 emuH/glob
+  restored input: lpcm 96000 Hz flags=0x9 2 ch 32 bits 8 bytes/frame
+  restored output: lpcm 96000 Hz flags=0x9 4 ch 32 bits 16 bytes/frame
+  host: changed object=2 emuH/glob
+  host: configuration change requested object=2 action=176400
+  host: changed object=4 sfmt/glob pft /glob
+  host: changed object=2 stm#/outp
+  host: configuration change requested object=2 action=48000
+  host: changed object=4 sfmt/glob pft /glob
+  host: changed object=2 stm#/outp
   engine: destroy product=3f19
   host: changed object=1 dev#/glob ownd/glob
   device list: (none)

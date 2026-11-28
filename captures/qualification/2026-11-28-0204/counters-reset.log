@@ -1,0 +1,3 @@
+counters reset
+  frames played and captured keep counting: the timeline derives
+  from them and cannot be sent backwards
