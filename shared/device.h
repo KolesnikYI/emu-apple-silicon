@@ -35,15 +35,16 @@ static const EmuDeviceIdentity kEmuDevices[] = {
     /* Descriptors read, all six rates set and verified by read-back, and duplex
      * streaming ran clean at 48 kHz. See docs/FINDINGS.md. */
     { 0x3f04, "E-MU 0404 USB",     true  },
+    /* Stereo playback reported working; Core Audio recording, 40 restarts and
+     * fault recovery verified at 48 kHz. All six clock rates read back.
+     * See docs/issue-investigations/0204-VERIFICATION.md for qualification limits. */
+    { 0x3f19, "E-MU 0204 USB",     true  },
 };
 
 #define EMU_DEVICE_COUNT (sizeof(kEmuDevices) / sizeof(kEmuDevices[0]))
 
-/* Which device to prefer when more than one from the table is plugged in. The
- * driver and the tools look for every device in this table and take whichever
- * is attached, so a single build serves any of them; this only breaks the tie.
- * Until multi-device support exists in the HAL plug-in, exactly one device is
- * published to Core Audio. */
+/* Preferred model for tools that open one device at a time, unless explicitly
+ * selected with EMU_PRODUCT. The HAL publishes every attached supported unit. */
 #define EMU_DEFAULT_PRODUCT_ID 0x3f0a
 
 static inline const EmuDeviceIdentity* emu_device_for_product(uint16_t product_id)

@@ -244,4 +244,22 @@ device object 7
   engine: destroy product=3f04
   host: changed object=1 dev#/glob ownd/glob
   device list: (none)
+== 0204 USB stereo discovery
+  engine: create product=3f19 location=14400000
+  host: changed object=1 dev#/glob ownd/glob
+  host: changed object=2 lnam/glob
+  device list: 2
+  name: E-MU 0204 USB
+  uid: net.batarelo.EMUTrackerPre.E-MU-3F19-FAKE0003
+  streams input: 3
+  streams output: 4
+  input format: lpcm 48000 Hz flags=0x9 2 ch 32 bits 8 bytes/frame
+  output format: lpcm 48000 Hz flags=0x9 2 ch 32 bits 8 bytes/frame
+  available rates: 44100 48000 88200 96000 176400 192000
+  engine: start product=3f19 rate=48000 safety_us=4000 input=1
+  engine: gain product=3f19 1.000000
+  engine: stop product=3f19
+  engine: destroy product=3f19
+  host: changed object=1 dev#/glob ownd/glob
+  device list: (none)
 == done

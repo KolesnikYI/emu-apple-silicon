@@ -64,6 +64,7 @@ and recording on that unit before starting the tests.
 ```sh
 EMU_DEVICE=3F04 make test-integration   # 0404 USB
 EMU_DEVICE=3F0A make test-integration   # Tracker Pre
+EMU_DEVICE=3F19 make test-integration   # 0204 USB stereo
 ```
 
 Use a unique UID or serial substring instead when multiple units have the same

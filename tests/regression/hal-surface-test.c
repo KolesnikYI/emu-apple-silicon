@@ -869,6 +869,52 @@ int main(void)
     ids("  device list", kObjectID_PlugIn, kAudioPlugInPropertyDeviceList, GLOBAL);
     CHECK(gEMUInterface.StartIO(D, tracker, 1) == kAudioHardwareBadObjectError);
 
+    /* The 0204 currently uses its stereo alts. Pin its identity and client
+     * format separately from the descriptor fixture, which also has four-
+     * channel output alts that this HAL does not publish. */
+    say("== 0204 USB stereo discovery\n");
+    const EmuDeviceIdentity* emu0204_identity = emu_device_for_product(0x3f19);
+    CHECK(emu0204_identity != NULL);
+    if (!emu0204_identity) return 1;
+    gBus[0] = (EmuUnit){ emu0204_identity, 0x14400000, "E-MU-3F19-FAKE0003" };
+    gBusCount = 1;
+    gObserver();
+    AudioObjectID emu0204 = DEVICE_OBJECT_BASE;
+    ids("  device list", kObjectID_PlugIn, kAudioPlugInPropertyDeviceList, GLOBAL);
+    say("  name: %s\n", str(emu0204, kAudioObjectPropertyName));
+    say("  uid: %s\n", str(emu0204, kAudioDevicePropertyDeviceUID));
+    CHECK(strcmp(str(emu0204, kAudioDevicePropertyModelUID), "E-MU 0204 USB") == 0);
+    ids("  streams input", emu0204, kAudioDevicePropertyStreams, INPUT);
+    ids("  streams output", emu0204, kAudioDevicePropertyStreams, OUTPUT);
+    format_line("  input format", emu0204 + kRole_StreamInput, kAudioStreamPropertyVirtualFormat);
+    format_line("  output format", emu0204 + kRole_StreamOutput, kAudioStreamPropertyVirtualFormat);
+    {
+        const Float64 expected[] = { 44100, 48000, 88200, 96000, 176400, 192000 };
+        AudioValueRange rates[6] = { 0 };
+        UInt32 size = 0;
+        CHECK(size_of(emu0204, kAudioDevicePropertyAvailableNominalSampleRates, GLOBAL) == sizeof rates);
+        CHECK(get(emu0204, kAudioDevicePropertyAvailableNominalSampleRates, GLOBAL,
+                  sizeof rates, rates, &size) == 0);
+        CHECK(size == sizeof rates);
+        say("  available rates:");
+        for (unsigned i = 0; i < sizeof rates / sizeof rates[0]; i++) {
+            CHECK(rates[i].mMinimum == expected[i] && rates[i].mMaximum == expected[i]);
+            say(" %.0f", rates[i].mMinimum);
+        }
+        say("\n");
+        AudioObjectPropertyAddress a = addr(kAudioPlugInPropertyTranslateUIDToDevice, GLOBAL);
+        CFStringRef uid = CFSTR("net.batarelo.EMUTrackerPre.E-MU-3F19-FAKE0003");
+        AudioObjectID found = 0;
+        CHECK(gEMUInterface.GetPropertyData(D, kObjectID_PlugIn, 0, &a, sizeof uid, &uid,
+                                            sizeof found, &size, &found) == 0);
+        CHECK(found == emu0204);
+    }
+    CHECK(gEMUInterface.StartIO(D, emu0204, 1) == 0);
+    CHECK(gEMUInterface.StopIO(D, emu0204, 1) == 0);
+    gBusCount = 0;
+    gObserver();
+    ids("  device list", kObjectID_PlugIn, kAudioPlugInPropertyDeviceList, GLOBAL);
+
     if (gFailed) {
         printf("hal-surface-test: %u check(s) FAILED\n", gFailed);
         return 1;

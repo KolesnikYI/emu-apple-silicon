@@ -379,3 +379,96 @@ fn truncating_the_0404_anywhere_never_panics() {
         let _ = parse_configuration(&prefix);
     }
 }
+
+// ---------------------------------------------------------------- 0204 USB
+
+/// Captured 2026-11-28 from 0204 USB 041e:3f19. Stereo is available at all six
+/// rates; four-channel playback stops at 96 kHz and needs the shorter service
+/// interval at 88.2/96 kHz, unlike stereo at those rates.
+const CONFIG_0204: &[u8] = include_bytes!("../../../captures/descriptors/0204-usb-config.bin");
+
+#[test]
+fn the_0204_exposes_the_existing_clock_rate_protocol() {
+    let m = parse_configuration(CONFIG_0204).expect("0204 fixture must parse");
+    let xu = m.clock_rate_unit().expect("0204 must expose the clock rate unit");
+
+    assert_eq!(m.control_interface, 0);
+    assert_eq!(xu.unit_id, 12);
+    assert_eq!(xu.extension_code, extension_code::CLOCK_RATE);
+    assert_eq!(xu.controls, 0x07);
+}
+
+#[test]
+fn every_0204_rate_has_a_matching_stereo_service_interval() {
+    let m = parse_configuration(CONFIG_0204).unwrap();
+
+    for (rate, expected_interval) in [
+        (44100, 4), (48000, 4), (88200, 4), (96000, 4), (176400, 3), (192000, 3),
+    ] {
+        let largest_common_interval = m.alts().iter()
+            .filter(|out| {
+                out.interface_number == 1 && out.data_endpoint == 0x01
+                    && out.channels == 2 && out.sample_rate == rate
+            })
+            .filter(|out| m.alts().iter().any(|input| {
+                input.interface_number == 2 && input.data_endpoint == 0x82
+                    && input.channels == 2 && input.sample_rate == rate
+                    && input.interval == out.interval
+            }))
+            .map(|out| out.interval)
+            .max();
+
+        assert_eq!(largest_common_interval, Some(expected_interval),
+                   "0204 stereo duplex interval at {rate} Hz");
+    }
+}
+
+#[test]
+fn the_0204_audio_endpoints_carry_packed_s24_with_playback_feedback() {
+    let m = parse_configuration(CONFIG_0204).unwrap();
+
+    for alt in m.alts().iter().filter(|a| a.data_endpoint != 0) {
+        assert_eq!(alt.subframe_size, 3);
+        assert_eq!(alt.bit_resolution, 24);
+        match alt.interface_number {
+            1 => {
+                assert_eq!(alt.data_endpoint, 0x01);
+                assert_eq!(alt.feedback_endpoint, 0x81);
+            }
+            2 => {
+                assert_eq!(alt.data_endpoint, 0x82);
+                assert_eq!(alt.channels, 2);
+                assert_eq!(alt.feedback_endpoint, 0);
+            }
+            other => panic!("unexpected 0204 streaming interface {other}"),
+        }
+    }
+}
+
+#[test]
+fn the_0204_four_channel_playback_requires_short_intervals_above_48k() {
+    let m = parse_configuration(CONFIG_0204).unwrap();
+    let quad: Vec<_> = m.alts().iter().filter(|a| a.channels == 4).collect();
+    let mut rates: Vec<_> = quad.iter().map(|a| a.sample_rate).collect();
+    rates.sort_unstable();
+    rates.dedup();
+    assert_eq!(rates, [44100, 48000, 88200, 96000]);
+
+    for out in quad {
+        assert_eq!(out.interface_number, 1, "four channels are playback only");
+        if out.sample_rate >= 88200 {
+            assert_eq!(out.interval, 3, "four-channel 88.2/96 kHz needs 0.5 ms packets");
+        }
+        assert!(m.alts().iter().any(|input| {
+            input.interface_number == 2 && input.channels == 2
+                && input.sample_rate == out.sample_rate && input.interval == out.interval
+        }), "four-channel playback must have a matching stereo capture interval");
+    }
+}
+
+#[test]
+fn the_0204_has_no_midi_interface() {
+    let m = parse_configuration(CONFIG_0204).unwrap();
+    assert!(!m.has_midi());
+    assert_eq!(m.midi_interface, 0xff);
+}
