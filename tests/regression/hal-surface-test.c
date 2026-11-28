@@ -414,6 +414,46 @@ static void rate_notifications(AudioObjectID device, Float64 rate,
     CHECK(headphone_count == (unsigned)headphones_changed);
 }
 
+static void record_changes(void)
+{
+    gRecordedChangeCount = 0;
+    gRecordChanges = true;
+}
+
+/* Capture visibility belongs to the changed device even when it is not in
+ * slot zero. Unrelated units must not receive any of these notifications. */
+static void input_notifications(AudioObjectID device, bool visibility, bool formats)
+{
+    gRecordChanges = false;
+    unsigned device_streams = 0, input_streams = 0, owned = 0, active = 0;
+    unsigned virtual_format = 0, physical_format = 0, output_streams = 0;
+    for (unsigned i = 0; i < gRecordedChangeCount &&
+                         i < sizeof gRecordedChanges / sizeof gRecordedChanges[0]; i++) {
+        AudioObjectID object = gRecordedChanges[i].object;
+        const AudioObjectPropertyAddress* a = &gRecordedChanges[i].address;
+        CHECK(a->mElement == kAudioObjectPropertyElementMain);
+        if (object == device && a->mSelector == kAudioDevicePropertyStreams && a->mScope == GLOBAL)
+            device_streams++;
+        else if (object == device && a->mSelector == kAudioDevicePropertyStreams && a->mScope == INPUT)
+            input_streams++;
+        else if (object == device && a->mSelector == kAudioObjectPropertyOwnedObjects && a->mScope == GLOBAL)
+            owned++;
+        else if (object == device + kRole_StreamInput && a->mSelector == kAudioStreamPropertyIsActive && a->mScope == GLOBAL)
+            active++;
+        else if (object == device + kRole_StreamOutput && a->mSelector == kAudioStreamPropertyVirtualFormat && a->mScope == GLOBAL)
+            virtual_format++;
+        else if (object == device + kRole_StreamOutput && a->mSelector == kAudioStreamPropertyPhysicalFormat && a->mScope == GLOBAL)
+            physical_format++;
+        else if (object == device && a->mSelector == kAudioDevicePropertyStreams && a->mScope == OUTPUT)
+            output_streams++;
+        else CHECK(!"visibility change notified an unrelated object or property");
+    }
+    CHECK(device_streams == (unsigned)visibility && input_streams == (unsigned)visibility);
+    CHECK(owned == (unsigned)visibility && active == (unsigned)visibility);
+    CHECK(virtual_format == (unsigned)formats && physical_format == (unsigned)formats);
+    CHECK(output_streams == (unsigned)formats);
+}
+
 /* --- the inventory --------------------------------------------------------- */
 
 static void dump_identity(AudioObjectID dev)
@@ -898,14 +938,16 @@ int main(void)
     perform_pending();
     set_str(tracker, kEMUProperty_InputMode, "sometimes", kAudioHardwareIllegalOperationError);
 
-    /* Baseline defect, pinned so its fix is a visible change: the visibility
-     * notification names slot 0 whichever device the mode was set on. */
     say("== input mode on the 0404, slot 1\n");
+    record_changes();
     set_str(emu0404, kEMUProperty_InputMode, "off", 0);
+    input_notifications(emu0404, true, false);
     perform_pending();
     ids("  0404 streams input", emu0404, kAudioDevicePropertyStreams, INPUT);
     ids("  Tracker Pre streams input", tracker, kAudioDevicePropertyStreams, INPUT);
+    record_changes();
     set_str(emu0404, kEMUProperty_InputMode, "on", 0);
+    input_notifications(emu0404, true, false);
     perform_pending();
 
     say("== clock source, fault and reset, Tracker Pre\n");
@@ -1027,6 +1069,46 @@ int main(void)
     CHECK(strcmp(str(emu0204, kEMUProperty_HeadphoneSource), "main") == 0);
     rate_notifications(emu0204, 48000, true, false);
     CHECK(strcmp(str(emu0204, kEMUProperty_HeadphoneSource), "main") == 0);
+    gBusCount = 0;
+    gObserver();
+    ids("  device list", kObjectID_PlugIn, kAudioPlugInPropertyDeviceList, GLOBAL);
+
+    say("== input visibility on the 0204, slot 2\n");
+    gBus[0] = (EmuUnit){ emu_device_for_product(0x3f0a), 0x14100000, "E-MU-C7-3F0A-FAKE0001" };
+    gBus[1] = (EmuUnit){ emu_device_for_product(0x3f04), 0x14200000, "E-MU-69-3F04-FAKE0002" };
+    gBus[2] = (EmuUnit){ emu0204_identity, 0x14400000, "E-MU-3F19-FAKE0003" };
+    gBusCount = 3;
+    gObserver();
+    emu0204 = DEVICE_OBJECT_BASE + 2 * DEVICE_OBJECT_STRIDE;
+    record_changes();
+    set_str(emu0204, kEMUProperty_InputMode, "off", 0);
+    input_notifications(emu0204, true, false);
+    perform_pending();
+    CHECK(size_of(emu0204, kAudioDevicePropertyStreams, INPUT) == 0);
+    CHECK(size_of(tracker, kAudioDevicePropertyStreams, INPUT) == sizeof(AudioObjectID));
+    CHECK(size_of(emu0404, kAudioDevicePropertyStreams, INPUT) == sizeof(AudioObjectID));
+    record_changes();
+    set_str(emu0204, kEMUProperty_InputMode, "on", 0);
+    input_notifications(emu0204, true, false);
+    perform_pending();
+    record_changes();
+    set_str(emu0204, kEMUProperty_InputMode, "auto", 0);
+    input_notifications(emu0204, false, false);
+
+    /* Test both the setter's immediate policy notification and a host-driven
+     * configuration change, which has not passed through that setter. */
+    record_changes();
+    Float64 high_rate = 176400;
+    CHECK(set(emu0204, kAudioDevicePropertyNominalSampleRate, sizeof high_rate, &high_rate) == 0);
+    input_notifications(emu0204, true, false);
+    record_changes();
+    perform_pending();
+    input_notifications(emu0204, false, true);
+    record_changes();
+    CHECK(gEMUInterface.PerformDeviceConfigurationChange(D, emu0204, 48000, NULL) == 0);
+    input_notifications(emu0204, true, true);
+    CHECK(size_of(emu0204, kAudioDevicePropertyStreams, INPUT) == sizeof(AudioObjectID));
+
     gBusCount = 0;
     gObserver();
     ids("  device list", kObjectID_PlugIn, kAudioPlugInPropertyDeviceList, GLOBAL);

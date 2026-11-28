@@ -125,13 +125,13 @@ device object 7
   host: changed object=3 sact/glob
   host: configuration change requested object=2 action=48000
 == input mode on the 0404, slot 1
-  host: changed object=2 stm#/glob stm#/inpt ownd/glob
-  host: changed object=3 sact/glob
+  host: changed object=7 stm#/glob stm#/inpt ownd/glob
+  host: changed object=8 sact/glob
   host: configuration change requested object=7 action=48000
   0404 streams input: (none)
   Tracker Pre streams input: 3
-  host: changed object=2 stm#/glob stm#/inpt ownd/glob
-  host: changed object=3 sact/glob
+  host: changed object=7 stm#/glob stm#/inpt ownd/glob
+  host: changed object=8 sact/glob
   host: configuration change requested object=7 action=48000
 == clock source, fault and reset, Tracker Pre
   clock source: host
@@ -287,6 +287,34 @@ device object 7
   host: configuration change requested object=2 action=48000
   host: changed object=4 sfmt/glob pft /glob
   host: changed object=2 stm#/outp
+  engine: destroy product=3f19
+  host: changed object=1 dev#/glob ownd/glob
+  device list: (none)
+== input visibility on the 0204, slot 2
+  engine: create product=3f0a location=14100000
+  engine: create product=3f04 location=14200000
+  engine: create product=3f19 location=14400000
+  host: changed object=1 dev#/glob ownd/glob
+  host: changed object=2 lnam/glob
+  host: changed object=7 lnam/glob
+  host: changed object=12 lnam/glob
+  host: changed object=12 stm#/glob stm#/inpt ownd/glob
+  host: changed object=13 sact/glob
+  host: configuration change requested object=12 action=48000
+  host: changed object=12 stm#/glob stm#/inpt ownd/glob
+  host: changed object=13 sact/glob
+  host: configuration change requested object=12 action=48000
+  host: changed object=12 stm#/glob stm#/inpt ownd/glob
+  host: changed object=13 sact/glob
+  host: configuration change requested object=12 action=176400
+  host: changed object=14 sfmt/glob pft /glob
+  host: changed object=12 stm#/outp
+  host: changed object=12 stm#/glob stm#/inpt ownd/glob
+  host: changed object=13 sact/glob
+  host: changed object=14 sfmt/glob pft /glob
+  host: changed object=12 stm#/outp
+  engine: destroy product=3f0a
+  engine: destroy product=3f04
   engine: destroy product=3f19
   host: changed object=1 dev#/glob ownd/glob
   device list: (none)

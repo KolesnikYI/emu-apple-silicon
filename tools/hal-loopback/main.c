@@ -289,7 +289,6 @@ static AudioObjectID find_capture_device(const char* needle)
 
 static bool set_rate(AudioObjectID device, double rate)
 {
-    if (fabs(get_rate(device) - rate) < 1.0) return true;
     AudioObjectPropertyAddress address = {
         kAudioDevicePropertyNominalSampleRate,
         kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain
@@ -312,7 +311,73 @@ static bool set_buffer(AudioObjectID device, unsigned frames)
         kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain
     };
     UInt32 want = frames;
-    return AudioObjectSetPropertyData(device, &address, 0, NULL, sizeof want, &want) == noErr;
+    if (AudioObjectSetPropertyData(device, &address, 0, NULL, sizeof want, &want) != noErr)
+        return false;
+    for (int i = 0; i < 250; i++) {
+        if (get_u32(device, kAudioDevicePropertyBufferFrameSize,
+                     kAudioObjectPropertyScopeGlobal) == frames) return true;
+        usleep(20000);
+    }
+    return false;
+}
+
+/* Each command borrows the devices' configuration. Remember it before any
+ * request, including one whose asynchronous read-back may fail, and restore
+ * after every normal/error exit once the streams have stopped. */
+typedef struct {
+    AudioObjectID device;
+    double rate;
+    unsigned buffer;
+    bool rate_requested;
+    bool buffer_requested;
+} SavedSettings;
+
+static bool save_settings(SavedSettings* saved, AudioObjectID device)
+{
+    saved->device = device;
+    saved->rate = get_rate(device);
+    saved->buffer = get_u32(device, kAudioDevicePropertyBufferFrameSize,
+                             kAudioObjectPropertyScopeGlobal);
+    if (!isfinite(saved->rate) || saved->rate <= 0 || saved->buffer == 0) {
+        fprintf(stderr, "error: cannot save rate/buffer on device %u\n", (unsigned)device);
+        return false;
+    }
+    return true;
+}
+
+static bool change_rate(SavedSettings* saved, double rate)
+{
+    if (fabs(get_rate(saved->device) - rate) < 1.0) return true;
+    saved->rate_requested = true;
+    return set_rate(saved->device, rate);
+}
+
+static bool change_buffer(SavedSettings* saved, unsigned frames)
+{
+    if (get_u32(saved->device, kAudioDevicePropertyBufferFrameSize,
+                kAudioObjectPropertyScopeGlobal) == frames) return true;
+    saved->buffer_requested = true;
+    return set_buffer(saved->device, frames);
+}
+
+static bool restore_settings(const SavedSettings* saved)
+{
+    bool ok = true;
+    /* Send the original rate even if read-back still shows it: a failed
+     * change may already have been accepted and be waiting to apply. */
+    if (saved->rate_requested && !set_rate(saved->device, saved->rate)) {
+        fprintf(stderr, "error: could not restore %.0f Hz on device %u\n",
+                saved->rate, (unsigned)saved->device);
+        ok = false;
+    }
+    /* Changing rate may also change the allowed/current IO buffer size. */
+    if ((saved->rate_requested || saved->buffer_requested) &&
+        !set_buffer(saved->device, saved->buffer)) {
+        fprintf(stderr, "error: could not restore a %u-frame buffer on device %u\n",
+                saved->buffer, (unsigned)saved->device);
+        ok = false;
+    }
+    return ok;
 }
 
 static unsigned available_rates(AudioObjectID device, double* out, unsigned capacity)
@@ -1297,8 +1362,8 @@ static void usage(void)
         "\n"
         "  -s <seconds>        how long the glitch test runs      (default 10)\n"
         "  -a <dBFS>           playback level                     (default -12)\n"
-        "  -r <hz>             set the sample rate first\n"
-        "  -b <frames>         set the IO buffer size first\n"
+        "  -r <hz>             temporarily set the sample rate\n"
+        "  -b <frames>         temporarily set the IO buffer size\n"
         "  -o main|aux         output pair 1/2 or 3/4 (capture uses inputs 1/2)\n"
         "  -n <count>          chirps in the latency test         (default 5)\n"
         "  -w <file.wav>       write the captured audio (32-bit float)\n"
@@ -1315,6 +1380,9 @@ static void usage(void)
         "stream leaves the next one corrupt whatever its rate, so a single\n"
         "warm-up run would put the measurement on the corrupt side of that\n"
         "alternation and make unrelated comparisons look significant.\n"
+        "\n"
+        "Rate/buffer changes, including the separate capture clock, are restored\n"
+        "when the command finishes; restoration errors fail the command.\n"
         "\n"
         "Needs the driver installed and a loopback cable. Set the input gain so\n"
         "the returned tone does not clip; the tests report the level they saw.\n");
@@ -1372,6 +1440,12 @@ int main(int argc, char** argv)
 
     const char* command = optind < argc ? argv[optind] : "all";
 
+    if (optind + 1 < argc ||
+        (strcmp(command, "all") && strcmp(command, "smoke") && strcmp(command, "glitches") &&
+         strcmp(command, "latency") && strcmp(command, "sweep") && strcmp(command, "selftest"))) {
+        usage();
+        return 2;
+    }
     if (strcmp(command, "selftest") == 0) return emu_analysis_selftest() ? 1 : 0;
 
     AudioObjectID device = find_device();
@@ -1382,15 +1456,9 @@ int main(int argc, char** argv)
         return 1;
     }
 
-    if (options.rate > 0 && !set_rate(device, options.rate)) {
-        fprintf(stderr, "error: the device would not go to %.0f Hz\n", options.rate);
-        return 1;
-    }
-    if (options.buffer > 0 && !set_buffer(device, options.buffer)) {
-        fprintf(stderr, "error: the device would not take a %u-frame buffer\n", options.buffer);
-        return 1;
-    }
-
+    int status = 0;
+    SavedSettings playback = {0}, capture = {0};
+    /* Resolve both devices and save both snapshots before changing either. */
     if (capture_name) {
         options.capture = find_capture_device(capture_name);
         if (options.capture == kAudioObjectUnknown) {
@@ -1402,14 +1470,28 @@ int main(int argc, char** argv)
             return 1;
         }
         options.split = true;
+    }
+    if (!save_settings(&playback, device) ||
+        (options.split && !save_settings(&capture, options.capture))) return 1;
 
-        /* Both ends must agree on the rate: the analysis derives its bin
-         * frequencies from one number, and a capture device an octave out
-         * would land the tone in the wrong bin and read as silence. */
-        double want = options.rate > 0 ? options.rate : get_rate(device);
-        if (want > 0 && !set_rate(options.capture, want)) {
+    if (options.rate > 0 && !change_rate(&playback, options.rate)) {
+        fprintf(stderr, "error: the device would not go to %.0f Hz\n", options.rate);
+        status = 1;
+        goto restore;
+    }
+    if (options.buffer > 0 && !change_buffer(&playback, options.buffer)) {
+        fprintf(stderr, "error: the device would not take a %u-frame buffer\n", options.buffer);
+        status = 1;
+        goto restore;
+    }
+
+    if (options.split) {
+        /* Both endpoints use the same nominal rate; their crystals may drift. */
+        double want = get_rate(device);
+        if (want <= 0 || !change_rate(&capture, want)) {
             fprintf(stderr, "error: the capture device would not go to %.0f Hz\n", want);
-            return 1;
+            status = 1;
+            goto restore;
         }
         printf("listening on a separate interface at %.0f Hz;"
                " phase and drift are measured, not judged\n", want);
@@ -1421,14 +1503,17 @@ int main(int argc, char** argv)
         printf("priming twice at %.0f Hz: a bInterval 3 stream corrupts the next one,"
                " and one throwaway run would leave this measurement on the corrupt side\n",
                get_rate(device));
-        tone_test(device, &options, 1.5, kDepthPrime, NULL);
-        tone_test(device, &options, 1.5, kDepthPrime, NULL);
+        if (tone_test(device, &options, 1.5, kDepthPrime, NULL) ||
+            tone_test(device, &options, 1.5, kDepthPrime, NULL)) {
+            status = 1;
+            goto restore;
+        }
     }
 
     header(device);
 
     if (strcmp(command, "smoke") == 0) {
-        tone_test(device, &options, 2.0, kDepthSmoke, "smoke");
+        if (tone_test(device, &options, 2.0, kDepthSmoke, "smoke")) status = 1;
     } else if (strcmp(command, "glitches") == 0 && options.runs > 1) {
         /*
          * Repeat, and report every run.
@@ -1446,8 +1531,9 @@ int main(int argc, char** argv)
             int before_run = gFailures;
             char title[64];
             snprintf(title, sizeof title, "glitches, run %u of %u", r + 1, options.runs);
-            tone_test(device, &options, options.seconds, kDepthFull, title);
-            if (gFailures == before_run) clean++;
+            int failed = tone_test(device, &options, options.seconds, kDepthFull, title);
+            if (failed) status = 1;
+            if (!failed && gFailures == before_run) clean++;
         }
         printf("\n%d of %u runs clean\n", clean, options.runs);
         if (clean != (int)options.runs && clean > 0) {
@@ -1456,16 +1542,21 @@ int main(int argc, char** argv)
                    "  judge by how many runs are clean, not by any single one.\n");
         }
     } else if (strcmp(command, "glitches") == 0) {
-        tone_test(device, &options, options.seconds, kDepthFull, "glitches");
+        if (tone_test(device, &options, options.seconds, kDepthFull, "glitches")) status = 1;
     } else if (strcmp(command, "latency") == 0) {
-        latency_test(device, &options);
+        if (latency_test(device, &options)) status = 1;
     } else if (strcmp(command, "sweep") == 0) {
         double rates[16];
         unsigned n = available_rates(device, rates, 16);
-        double original = get_rate(device);
+        if (n == 0) {
+            fprintf(stderr, "error: no available sample rates\n");
+            status = 1;
+        }
         for (unsigned i = 0; i < n; i++) {
-            if (!set_rate(device, rates[i])) {
-                verdict(false, "the device took the rate", "%.0f Hz refused", rates[i]);
+            if (!change_rate(&playback, rates[i]) ||
+                (options.split && !change_rate(&capture, rates[i]))) {
+                verdict(false, "both devices took the rate", "%.0f Hz refused", rates[i]);
+                status = 1;
                 continue;
             }
             /*
@@ -1478,19 +1569,18 @@ int main(int argc, char** argv)
              * device settling. Measuring the rate itself needs that stream out
              * of the way; noticing it needs it reported.
              */
-            tone_test(device, &options, 1.5, kDepthSmoke, "the stream after the rate change");
-            tone_test(device, &options, options.seconds, kDepthFull, "glitches");
+            if (tone_test(device, &options, 1.5, kDepthSmoke, "the stream after the rate change")) status = 1;
+            if (tone_test(device, &options, options.seconds, kDepthFull, "glitches")) status = 1;
         }
-        set_rate(device, original);
     } else if (strcmp(command, "all") == 0) {
-        tone_test(device, &options, 2.0, kDepthSmoke, "smoke");
-        latency_test(device, &options);
-        tone_test(device, &options, options.seconds, kDepthFull, "glitches");
-    } else {
-        usage();
-        return 2;
+        if (tone_test(device, &options, 2.0, kDepthSmoke, "smoke")) status = 1;
+        if (latency_test(device, &options)) status = 1;
+        if (tone_test(device, &options, options.seconds, kDepthFull, "glitches")) status = 1;
     }
 
     printf("\n%d checks, %d failed\n", gChecks, gFailures);
-    return gFailures ? 1 : 0;
+restore:
+    if (!restore_settings(&capture)) status = 1;
+    if (!restore_settings(&playback)) status = 1;
+    return status || gFailures ? 1 : 0;
 }

@@ -225,3 +225,43 @@ together with `make MODE=two-part` and `make MODE=two-part install`, then checki
 the loaded ABI before the idle-device and physical routing tests. An engine-only
 reload is insufficient while the resident HAL remains ABI 2. The analog,
 high-rate waveform and physical lifecycle checks listed above remain open.
+
+## Repository follow-up after 9d86048
+
+A subsequent software-only pass fixed three remaining issues:
+
+- Capture-visibility changes notified slot zero even when a different device
+  changed input mode or sample rate. Notifications now name the changed device.
+  The HAL surface regression checks a 0404 in slot 1 and a 0204 in slot 2,
+  including immediate rate-policy changes and host-driven configuration changes.
+- `hal-loopback` left rate/buffer changes behind on normal and error exits.
+  It now saves both playback and external-capture settings before changing either,
+  stops streams before restoring them, verifies buffer read-back and reports
+  restoration failures. Sweep keeps both endpoints at the same nominal rate.
+  Stream/priming failures propagate to the command's exit status. Restoration
+  covers ordinary command returns, not forced process termination.
+- `emu-probe headphones` skipped restoration after a failed SET completion,
+  although the device might already have applied it. It now attempts the same
+  restoration of the known original source used after a read-back mismatch.
+
+The new hardware-free `test-loopback-settings` and `test-headphone-control`
+regressions exercise the real command code with fake Core Audio/USB interfaces:
+69 and 83 checks passed. They cover accepted-but-unapplied requests, setup/start
+failures, partial rollback and failures during restoration. A rate-only case
+also tests an implicit buffer resize and the restoration order rate→buffer.
+The HAL and headphone regressions both fail against the pre-fix code in
+`9d86048`, confirming that they detect the original defects.
+
+Final validation passed:
+
+```sh
+make MODE=two-part BUILD=build/0204-followup all test-build test
+make MODE=one-part BUILD=build/0204-followup-release
+make test-regression SANITIZE='-fsanitize=address,undefined -g' BUILD=build/0204-followup-sanitize
+```
+
+The full suite includes all four real-process split phases, without skips.
+The C sanitizer suite found no errors. Logs and source hashes are retained
+locally under `build/0204-followup-logs/`. No installed driver or physical USB
+device was used, and the shared ABI remains 3. The hardware qualification
+results and open physical checks above are unchanged.

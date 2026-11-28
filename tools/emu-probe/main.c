@@ -466,16 +466,21 @@ static int cmd_headphones(UsbDevice dev, int want_source)
         goto done;
     }
 
-    if (!write_0204_headphone_source(dev, source_unit->unit_id, model.control_interface,
-                                    (uint8_t)want_source, rate)) goto done;
-    int got = read_0204_headphone_source(dev, source_unit->unit_id, model.control_interface);
-    if (got == want_source) {
-        printf("headphone source: %s, verified by GET_CUR\n", headphone_source_name(got));
-        rc = 0;
-        goto done;
+    bool written = write_0204_headphone_source(dev, source_unit->unit_id, model.control_interface,
+                                               (uint8_t)want_source, rate);
+    if (written) {
+        int got = read_0204_headphone_source(dev, source_unit->unit_id, model.control_interface);
+        if (got == want_source) {
+            printf("headphone source: %s, verified by GET_CUR\n", headphone_source_name(got));
+            rc = 0;
+            goto done;
+        }
     }
 
-    fprintf(stderr, "error: requested headphone source did not verify; "
+    /* A failed control completion does not establish whether the device
+     * applied the write. Restore the known source after either a failed SET
+     * or a failed verification, rather than leaving an uncertain new route. */
+    fprintf(stderr, "error: requested headphone source could not be verified; "
                     "attempting to restore %s\n", headphone_source_name(original));
     if (write_0204_headphone_source(dev, source_unit->unit_id, model.control_interface,
                                    (uint8_t)original, rate) &&

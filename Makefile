@@ -349,11 +349,11 @@ test-rust:
 test-analysis: $(BIN)/hal-loopback
 	@$(BIN)/hal-loopback selftest
 
-test-regression: test-usb-abort test-hal-surface test-loopback-routing
+test-regression: test-usb-abort test-hal-surface test-loopback-routing test-loopback-settings test-headphone-control
 
 # Build-only entry point for contributors; never installs a driver.
 test-build: $(BIN)/hal-loopback $(BIN)/usb-abort-test $(BIN)/hal-surface-test $(BIN)/loopback-routing-test \
-            $(BIN)/hal-restart-test $(BIN)/hal-stream \
+            $(BIN)/loopback-settings-test $(BIN)/headphone-control-test $(BIN)/hal-restart-test $(BIN)/hal-stream \
             $(TWO)/test/fake-engine $(TWO)/test/split-engine-test two-part
 
 # Run sequentially even under make -j: both tests use the same installed unit.
@@ -428,6 +428,30 @@ $(BIN)/loopback-routing-test: tests/regression/loopback-routing-test.c tools/hal
 	@mkdir -p $(BIN)
 	@clang $(CFLAGS) -o $@ $< tools/hal-loopback/analysis.c tools/hal-loopback/selftest.c \
 	    -framework CoreAudio -framework CoreFoundation
+
+# Exercise the command's configuration rollback against fake Core Audio calls.
+.PHONY: test-loopback-settings
+test-loopback-settings: $(BIN)/loopback-settings-test
+	@$(BIN)/loopback-settings-test
+
+$(BIN)/loopback-settings-test: tests/regression/loopback-settings-test.c tools/hal-loopback/main.c \
+                               tools/hal-loopback/analysis.c tools/hal-loopback/selftest.c tools/hal-loopback/loopback.h
+	@mkdir -p $(BIN)
+	@clang $(CFLAGS) -o $@ $< tools/hal-loopback/analysis.c tools/hal-loopback/selftest.c \
+	    -framework CoreAudio -framework CoreFoundation
+
+# Run the real headphone command against a fake USB control endpoint.
+.PHONY: test-headphone-control
+test-headphone-control: $(BIN)/headphone-control-test
+	@$(BIN)/headphone-control-test
+
+$(BIN)/headphone-control-test: tests/regression/headphone-control-test.c tools/emu-probe/*.c tools/emu-probe/*.h \
+                               shared/*.c shared/*.h $(CORE)/include/emu_ca0189.h $(CORE_LIB) \
+                               captures/descriptors/0204-usb-config.bin
+	@mkdir -p $(BIN)
+	@clang $(CFLAGS) -Wno-deprecated-declarations -o $@ $< \
+	    tools/emu-probe/capture.c tools/emu-probe/duplex.c tools/emu-probe/lltest.c tools/emu-probe/midi.c \
+	    shared/usb_util.c $(CORE_LIB) $(FRAMEWORKS)
 
 # The two-part driver across a real process boundary: the production plug-in
 # and engine link in one process, the production engine service over a pretend

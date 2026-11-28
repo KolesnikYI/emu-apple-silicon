@@ -957,12 +957,8 @@ static Boolean input_wanted_locked(Device* dev)
  * the device gains or loses its input channels with it, and nothing
  * re-queries a device on its own. Never call with gStateMutex held -- the host
  * may call back in. */
-static void notify_input_visibility_changed(void)
+static void notify_input_visibility_changed(Device* dev)
 {
-    /* Stage 3: these fire from the hot-plug observer and the input-mode
-     * setter, neither of which names a device yet. With several published
-     * they have to notify each one, not just the first. */
-    Device* dev = &gDevices[0];
     if (!gHost) return;
     AudioObjectPropertyAddress device[] = {
         { kAudioDevicePropertyStreams,
@@ -1024,7 +1020,7 @@ static OSStatus PerformDeviceConfigurationChange(AudioServerPlugInDriverRef d,
     /* Under `auto` the rate decides the input direction, so crossing 176.4 kHz
      * changes whether the input stream is running. Nothing re-queries a stream
      * on its own. */
-    if (was != now) notify_input_visibility_changed();
+    if (was != now) notify_input_visibility_changed(dev);
 
     if (channelsChanged && gHost) {
         AudioObjectPropertyAddress formats[] = {
@@ -2007,7 +2003,7 @@ static OSStatus SetPropertyData(AudioServerPlugInDriverRef d, AudioObjectID obje
             dev->policyRate = requested;
             Boolean now = input_wanted_locked(dev);
             pthread_mutex_unlock(&gStateMutex);
-            if (was != now) notify_input_visibility_changed();
+            if (was != now) notify_input_visibility_changed(dev);
 
             /* Ask the host to quiesce IO and call back into
              * PerformDeviceConfigurationChange, rather than switching underneath
@@ -2209,7 +2205,7 @@ static OSStatus SetPropertyData(AudioServerPlugInDriverRef d, AudioObjectID obje
         pthread_mutex_unlock(&gStateMutex);
 
         if (was != now) {
-            notify_input_visibility_changed();
+            notify_input_visibility_changed(dev);
             /* Claiming or releasing an interface cannot happen underneath a
              * running stream: it rebuilds the schedule, which is a dropout on
              * the output side -- the side this mode exists to protect. Ask the
